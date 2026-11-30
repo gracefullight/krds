@@ -46,6 +46,13 @@
         "*": ["ralph"],
         "ko": ["랄프"]
       }
+    },
+    "oma-mode": {
+      "persistent": true,
+      "explicit": ["oma-mode"],
+      "keywords": {
+        "*": ["oma-mode"]
+      }
     }
   },
   "skills": {
@@ -133,34 +140,6 @@
           "案を出して"
         ],
         "zh": ["帮我想想", "一起想想办法", "给点灵感"]
-      }
-    },
-    "oma-coordination": {
-      "keywords": {
-        "*": [],
-        "en": [
-          "coordinate the agents",
-          "hand off to agent",
-          "multi agent workflow",
-          "run agents manually",
-          "multi agent coordination",
-          "coordinate agents",
-          "cli handoff",
-          "manual orchestration"
-        ],
-        "ko": [
-          "에이전트 조율",
-          "에이전트끼리 협업",
-          "수동으로 에이전트 돌려",
-          "에이전트 순서 잡아줘"
-        ],
-        "ja": [
-          "エージェントを調整",
-          "エージェント連携",
-          "手動でエージェント",
-          "エージェントの順序"
-        ],
-        "zh": ["协调代理", "代理之间协作", "手动跑代理", "代理之间衔接"]
       }
     },
     "oma-db": {
@@ -716,21 +695,62 @@
           "multi agent orchestration",
           "spawn agents",
           "review loop",
-          "mcp memory coordination"
+          "mcp memory coordination",
+          "coordinate the agents",
+          "hand off to agent",
+          "multi agent workflow",
+          "run agents manually",
+          "multi agent coordination",
+          "coordinate agents",
+          "cli handoff",
+          "manual orchestration",
+          "delegate this to",
+          "hand this to",
+          "hand this off to",
+          "run it as a batch"
         ],
         "ko": [
           "에이전트 병렬 실행",
           "동시에 에이전트 돌려",
           "fan-out",
-          "리뷰 루프 돌려"
+          "리뷰 루프 돌려",
+          "에이전트 조율",
+          "에이전트끼리 협업",
+          "수동으로 에이전트 돌려",
+          "에이전트 순서 잡아줘",
+          "한테 맡겨",
+          "한테 맡기",
+          "한테 시켜",
+          "한테 넘겨",
+          "에게 맡겨",
+          "에게 위임"
         ],
         "ja": [
           "エージェント並列実行",
           "同時にエージェント",
           "fan-out",
-          "レビューループ"
+          "レビューループ",
+          "エージェントを調整",
+          "エージェント連携",
+          "手動でエージェント",
+          "エージェントの順序",
+          "に任せて",
+          "に委任して",
+          "にやらせて"
         ],
-        "zh": ["并行跑代理", "同时派发代理", "fan-out 任务", "评审循环"]
+        "zh": [
+          "并行跑代理",
+          "同时派发代理",
+          "fan-out 任务",
+          "评审循环",
+          "协调代理",
+          "代理之间协作",
+          "手动跑代理",
+          "代理之间衔接",
+          "交给它来做",
+          "委托给",
+          "让它来做"
+        ]
       }
     },
     "oma-pdf": {
@@ -1371,6 +1391,103 @@
           "重构计划"
         ]
       }
+    },
+    "oma-docs": {
+      "keywords": {
+        "*": ["oma docs"],
+        "en": [
+          "broken doc links",
+          "docs drift",
+          "documentation drift",
+          "sync the docs",
+          "update the docs for this diff",
+          "doc references",
+          "stale docs",
+          "translation drift"
+        ],
+        "ko": [
+          "문서 동기화",
+          "문서 드리프트",
+          "깨진 문서 링크",
+          "문서 참조 확인",
+          "번역 드리프트"
+        ],
+        "ja": [
+          "ドキュメント同期",
+          "ドキュメントのずれ",
+          "リンク切れ確認",
+          "翻訳のずれ"
+        ],
+        "zh": ["文档同步", "文档漂移", "失效文档链接", "翻译漂移"]
+      }
+    },
+    "oma-explanation": {
+      "keywords": {
+        "*": ["explainer", "understand-anything"],
+        "en": [
+          "html explainer",
+          "explainer document",
+          "visual walkthrough",
+          "walkthrough document",
+          "explain this diff as a page",
+          "explain this pr as a document",
+          "codebase knowledge graph",
+          "understand dashboard"
+        ],
+        "ko": [
+          "해설 문서",
+          "설명서 만들어",
+          "코드 해설",
+          "변경 해설",
+          "코드베이스 지식 그래프"
+        ],
+        "ja": [
+          "コード解説",
+          "解説ページ",
+          "解説ドキュメント",
+          "コードベース知識グラフ"
+        ],
+        "zh": ["代码讲解", "讲解文档", "讲解页面", "代码库知识图谱"]
+      }
+    },
+    "oma-scholar": {
+      "keywords": {
+        "*": ["openalex", "knows.academy"],
+        "en": [
+          "literature search",
+          "find papers on",
+          "paper sidecar",
+          "knows sidecar",
+          "academic papers on",
+          "compare these papers",
+          "claims and evidence"
+        ],
+        "ko": [
+          "논문 검색",
+          "논문 찾아",
+          "문헌 조사",
+          "논문 비교",
+          "사이드카 생성"
+        ],
+        "ja": ["論文検索", "論文を探して", "文献調査", "論文比較"],
+        "zh": ["论文检索", "查找论文", "文献调研", "论文对比"]
+      }
+    },
+    "oma-skill-creation": {
+      "keywords": {
+        "*": ["ssl-lite"],
+        "en": [
+          "create a skill",
+          "write a skill",
+          "new oma skill",
+          "revise this skill",
+          "skill authoring",
+          "audit this skill"
+        ],
+        "ko": ["스킬 만들어", "스킬 작성", "스킬 수정", "스킬 추가"],
+        "ja": ["スキルを作成", "スキル作成", "スキルを修正"],
+        "zh": ["创建技能", "编写技能", "修改技能"]
+      }
     }
   },
   "informationalPatterns": {
@@ -1529,7 +1646,7 @@
       "wykryto"
     ]
   },
-  "excludedWorkflows": ["tools", "stack-set", "schedule", "convert"],
+  "excludedWorkflows": ["stack-set", "schedule", "convert"],
   "extensionRouting": {
     "frontend-engineer": [
       "tsx",
