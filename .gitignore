@@ -65,3 +65,5 @@ tmp/
 .agents/oma-config.local.cue
 .agents/oma-config.local.yaml
 .qwen/tmp/
+
+.commandcode/settings.local.json

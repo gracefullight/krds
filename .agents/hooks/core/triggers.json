@@ -1,30 +1,5 @@
 {
   "workflows": {
-    "orchestrate": {
-      "persistent": true,
-      "explicit": [
-        "orchestrate",
-        "オーケストレート",
-        "orquestar",
-        "orchestrer",
-        "orchestrieren",
-        "orquestrar",
-        "оркестровать",
-        "orkestreren",
-        "orkiestrować"
-      ],
-      "keywords": {
-        "*": ["orchestrate"],
-        "ja": ["オーケストレート"],
-        "es": ["orquestar"],
-        "fr": ["orchestrer"],
-        "de": ["orchestrieren"],
-        "pt": ["orquestrar"],
-        "ru": ["оркестровать"],
-        "nl": ["orkestreren"],
-        "pl": ["orkiestrować"]
-      }
-    },
     "ultrawork": {
       "persistent": true,
       "explicit": ["ultrawork", "ulw"],
@@ -39,12 +14,11 @@
         "*": ["work mode", "work workflow"]
       }
     },
-    "ralph": {
+    "oma-mode": {
       "persistent": true,
-      "explicit": ["ralph", "랄프"],
+      "explicit": ["oma-mode"],
       "keywords": {
-        "*": ["ralph"],
-        "ko": ["랄프"]
+        "*": ["oma-mode"]
       }
     }
   },
@@ -64,7 +38,8 @@
           "시스템 구조 설계",
           "경계 정의해줘",
           "구조 검토해줘",
-          "아키텍처 문서"
+          "아키텍처 문서",
+          "모듈 경계"
         ],
         "ja": [
           "アーキテクチャを設計",
@@ -135,34 +110,6 @@
         "zh": ["帮我想想", "一起想想办法", "给点灵感"]
       }
     },
-    "oma-coordination": {
-      "keywords": {
-        "*": [],
-        "en": [
-          "coordinate the agents",
-          "hand off to agent",
-          "multi agent workflow",
-          "run agents manually",
-          "multi agent coordination",
-          "coordinate agents",
-          "cli handoff",
-          "manual orchestration"
-        ],
-        "ko": [
-          "에이전트 조율",
-          "에이전트끼리 협업",
-          "수동으로 에이전트 돌려",
-          "에이전트 순서 잡아줘"
-        ],
-        "ja": [
-          "エージェントを調整",
-          "エージェント連携",
-          "手動でエージェント",
-          "エージェントの順序"
-        ],
-        "zh": ["协调代理", "代理之间协作", "手动跑代理", "代理之间衔接"]
-      }
-    },
     "oma-db": {
       "keywords": {
         "*": ["ERD", "vector db"],
@@ -187,7 +134,8 @@
           "테이블 설계",
           "인덱스 튜닝",
           "쿼리 느려",
-          "용량 산정"
+          "용량 산정",
+          "인덱스 추가"
         ],
         "ja": [
           "スキーマ設計",
@@ -219,7 +167,9 @@
           "에러 원인",
           "크래시 분석",
           "스택트레이스 봐줘",
-          "원인 파악해줘"
+          "원인 파악해줘",
+          "앱이 죽",
+          "앱이 강제 종료"
         ],
         "ja": [
           "バグを探して",
@@ -238,6 +188,8 @@
           "design tokens",
           "build a landing page",
           "pick a color palette",
+          "review the UI",
+          "UI design review",
           "typography scale",
           "motion spec",
           "typography system",
@@ -250,7 +202,10 @@
           "랜딩 만들어줘",
           "컬러 팔레트 잡아줘",
           "타이포 스케일",
-          "모션 가이드"
+          "모션 가이드",
+          "디자인 리뷰",
+          "화면 리뷰",
+          "사용 흐름 검토"
         ],
         "ja": [
           "デザイントークン",
@@ -331,7 +286,11 @@
           "tailwind로 스타일",
           "shadcn 붙여줘",
           "프론트 구현",
-          "앵귤러"
+          "앵귤러",
+          "목록 화면 만들",
+          "목록에 테이블 만들",
+          "데이터테이블 만들",
+          "테이블 UI 만들"
         ],
         "ja": [
           "reactコンポーネント",
@@ -406,7 +365,9 @@
           "리액트 네이티브 화면",
           "다트 위젯",
           "안드로이드 아이폰 앱",
-          "모바일 앱"
+          "모바일 앱",
+          "홈 화면에 위젯",
+          "홈 화면 위젯"
         ],
         "ja": [
           "flutter画面",
@@ -708,29 +669,10 @@
       "keywords": {
         "*": ["MCP Memory"],
         "en": [
-          "spawn parallel agents",
-          "run agents in parallel",
-          "fan out work",
-          "review loop pipeline",
-          "parallel subagents",
           "multi agent orchestration",
-          "spawn agents",
-          "review loop",
+          "manual orchestration",
           "mcp memory coordination"
-        ],
-        "ko": [
-          "에이전트 병렬 실행",
-          "동시에 에이전트 돌려",
-          "fan-out",
-          "리뷰 루프 돌려"
-        ],
-        "ja": [
-          "エージェント並列実行",
-          "同時にエージェント",
-          "fan-out",
-          "レビューループ"
-        ],
-        "zh": ["并行跑代理", "同时派发代理", "fan-out 任务", "评审循环"]
+        ]
       }
     },
     "oma-pdf": {
@@ -771,7 +713,9 @@
           "스펙 문서",
           "우선순위 매겨줘",
           "스코프 정의",
-          "제품 로드맵"
+          "제품 로드맵",
+          "작업 단위로 쪼개",
+          "작업 단위로 나눠"
         ],
         "ja": [
           "要件を整理",
@@ -796,7 +740,13 @@
           "accessibility audit",
           "test coverage"
         ],
-        "ko": ["접근성 점검", "성능 점검", "커버리지 확인", "품질 게이트"],
+        "ko": [
+          "접근성 점검",
+          "성능 점검",
+          "커버리지 확인",
+          "품질 게이트",
+          "접근성 검토"
+        ],
         "ja": [
           "アクセシビリティ確認",
           "パフォーマンス点検",
@@ -845,6 +795,10 @@
           "set up branching",
           "resolve merge conflict",
           "rebase my branch",
+          "merge a pull request",
+          "merge the pr",
+          "push to the default branch",
+          "push to main",
           "tag a release",
           "use git worktree",
           "branching strategy",
@@ -854,6 +808,10 @@
         "ko": [
           "머지 충돌 해결",
           "리베이스해줘",
+          "풀 리퀘스트 머지",
+          "PR 머지해줘",
+          "기본 브랜치에 푸시",
+          "메인 브랜치에 푸시",
           "워크트리 써줘",
           "브랜칭 전략",
           "브랜치 전략 세워줘",
@@ -1161,6 +1119,16 @@
         ]
       }
     },
+    "oma-unslop": {
+      "keywords": {
+        "en": [
+          "review landing page copy",
+          "tighten product copy",
+          "remove filler from copy"
+        ],
+        "ko": ["랜딩 페이지 문구 검토", "제품 문구 다듬어줘", "화면 문구 검토"]
+      }
+    },
     "oma-video": {
       "keywords": {
         "*": ["oma-video", "remotion", "shorts", "reels", "screencast"],
@@ -1344,7 +1312,8 @@
           "코드 정리해줘",
           "특성화 테스트",
           "핫스팟",
-          "리팩토링 계획"
+          "리팩토링 계획",
+          "함수로 추출"
         ],
         "ja": [
           "リファクタリング",
@@ -1370,6 +1339,104 @@
           "热点",
           "重构计划"
         ]
+      }
+    },
+    "oma-docs": {
+      "keywords": {
+        "*": ["oma docs"],
+        "en": [
+          "broken doc links",
+          "docs drift",
+          "documentation drift",
+          "sync the docs",
+          "update the docs for this diff",
+          "doc references",
+          "stale docs",
+          "translation drift"
+        ],
+        "ko": [
+          "문서 동기화",
+          "문서 드리프트",
+          "깨진 문서 링크",
+          "문서 참조 확인",
+          "번역 드리프트",
+          "깨진 링크"
+        ],
+        "ja": [
+          "ドキュメント同期",
+          "ドキュメントのずれ",
+          "リンク切れ確認",
+          "翻訳のずれ"
+        ],
+        "zh": ["文档同步", "文档漂移", "失效文档链接", "翻译漂移"]
+      }
+    },
+    "oma-explanation": {
+      "keywords": {
+        "*": ["explainer", "understand-anything"],
+        "en": [
+          "html explainer",
+          "explainer document",
+          "visual walkthrough",
+          "walkthrough document",
+          "explain this diff as a page",
+          "explain this pr as a document",
+          "codebase knowledge graph",
+          "understand dashboard"
+        ],
+        "ko": [
+          "해설 문서",
+          "설명서 만들어",
+          "코드 해설",
+          "변경 해설",
+          "코드베이스 지식 그래프"
+        ],
+        "ja": [
+          "コード解説",
+          "解説ページ",
+          "解説ドキュメント",
+          "コードベース知識グラフ"
+        ],
+        "zh": ["代码讲解", "讲解文档", "讲解页面", "代码库知识图谱"]
+      }
+    },
+    "oma-scholar": {
+      "keywords": {
+        "*": ["openalex", "knows.academy"],
+        "en": [
+          "literature search",
+          "find papers on",
+          "paper sidecar",
+          "knows sidecar",
+          "academic papers on",
+          "compare these papers",
+          "claims and evidence"
+        ],
+        "ko": [
+          "논문 검색",
+          "논문 찾아",
+          "문헌 조사",
+          "논문 비교",
+          "사이드카 생성"
+        ],
+        "ja": ["論文検索", "論文を探して", "文献調査", "論文比較"],
+        "zh": ["论文检索", "查找论文", "文献调研", "论文对比"]
+      }
+    },
+    "oma-skill-creation": {
+      "keywords": {
+        "*": ["ssl-lite"],
+        "en": [
+          "create a skill",
+          "write a skill",
+          "new oma skill",
+          "revise this skill",
+          "skill authoring",
+          "audit this skill"
+        ],
+        "ko": ["스킬 만들어", "스킬 작성", "스킬 수정", "스킬 추가"],
+        "ja": ["スキルを作成", "スキル作成", "スキルを修正"],
+        "zh": ["创建技能", "编写技能", "修改技能"]
       }
     }
   },
@@ -1529,7 +1596,7 @@
       "wykryto"
     ]
   },
-  "excludedWorkflows": ["tools", "stack-set", "schedule", "convert"],
+  "excludedWorkflows": ["stack-set", "schedule", "convert"],
   "extensionRouting": {
     "frontend-engineer": [
       "tsx",
