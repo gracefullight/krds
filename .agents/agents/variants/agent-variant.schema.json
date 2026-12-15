@@ -17,7 +17,7 @@
     },
     "vendor": {
       "type": "string",
-      "description": "The target CLI vendor name (e.g., claude, codex, gemini)"
+      "description": "The target CLI vendor name (e.g., claude, codex, kiro)"
     },
     "destDir": {
       "type": "string",
@@ -35,6 +35,10 @@
     "maxTurnsDefault": {
       "type": "integer",
       "description": "The default maximum number of turns allowed for agents"
+    },
+    "extraDefault": {
+      "type": "object",
+      "description": "Vendor-specific frontmatter fields written to every agent; an agent's own extra overrides them"
     },
     "toolsDefault": {
       "oneOf": [

@@ -19,7 +19,7 @@ review status; Interface Design owns the detailed design-review method.
 
 ## Frontend handoff
 
-Pass the affected routes/screens/components and diff, the intended users and
+Send the independent review to `design-reviewer`. Pass the affected routes/screens/components and diff, the intended users and
 workflow, existing `DESIGN.md` and design context, incumbent stack and tokens,
 brand/CJK/accessibility constraints, and the relevant table/grid requirements.
 Include observed desktop and narrow-viewport states or screenshots when available,
@@ -41,7 +41,7 @@ to clear this advisory review.
    Apply the upstream method for hierarchy, density, typography, spacing,
    contrast, component consistency, and interaction/state completeness. For a
    data-heavy surface, include [data-grid.md](data-grid.md).
-3. Return findings with an inspected route/component/state, evidence, impact,
+3. For copy in scope, apply [the copy review step](execution-protocol.md#page-level-copy-review) before reporting. Return findings with an inspected route/component/state, evidence, impact,
    and a recommendation. Keep this pass read-only. Hand accepted findings back
    to `oma-frontend`; fixes use the task's existing implementation authorization.
 4. Record one status: `completed` with findings and observed evidence,

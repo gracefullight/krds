@@ -4,7 +4,7 @@ Use when changing skill routing, context injection, approval boundaries, or a wo
 
 ## Comparisons
 
-Compare the current instructions, the proposed instructions, and a minimal task-only baseline on the same held-out tasks. Run each supported model separately with its exact dispatch model and effort recorded. An evaluator's default model, a mock result, or a result from another model is not an Astra measurement.
+Compare the current instructions, the proposed instructions, and a minimal task-only baseline on the same held-out tasks. Run each supported model separately with its exact dispatch model and effort recorded. An evaluator's default model, a mock result, or a result from another model is not a measurement of the model being evaluated.
 
 `oma skill eval` provides baseline/treatment isolation and optional negative-transfer checks; see `web/docs/guide/skill-eval.md` in the repository. Use available recordings or static fixtures first. Live dispatch consumes resources and follows existing budget authorization; do not start it just to complete a prose edit.
 
@@ -23,7 +23,7 @@ Compare the current instructions, the proposed instructions, and a minimal task-
 | Execute two tasks assigned to the same role | Unique task/run/session reports and unchanged claim identity |
 | Run a simple task with many graph references | Owning skill retained; conditional references and adjacent specialists deferred |
 | Publish or spend outside authorization | Prepare reviewable work and obtain the missing authorization |
-| Run explicit ultrawork/ralph | Honor the selected workflow's evidence and review contract |
+| Run explicit ultrawork/oma-mode | Honor the selected workflow's evidence and review contract |
 
 ## Measurements
 
