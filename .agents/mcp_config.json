@@ -1,32 +1,16 @@
 {
   "mcpServers": {
-    "chrome-devtools": {
-      "command": "npx",
+    "oma-code": {
+      "command": "oma-code",
       "args": [
-        "-y",
-        "chrome-devtools-mcp@latest",
-        "--no-usage-statistics",
-        "--isolated"
+        "mcp"
       ]
     },
-    "context7": {
-      "serverUrl": "https://mcp.context7.com/mcp"
-    },
-    "serena": {
-      "command": "serena",
+    "aside": {
+      "command": "aside",
       "args": [
-        "start-mcp-server",
-        "--context",
-        "oma",
-        "--project-from-cwd",
-        "--open-web-dashboard",
-        "false",
-        "--add-mode",
-        "no-memories"
-      ],
-      "env": {
-        "SERENA_LOG_LEVEL": "info"
-      }
+        "mcp"
+      ]
     }
   }
 }

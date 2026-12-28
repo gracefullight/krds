@@ -13,7 +13,7 @@ Use the relevant recovery steps. If required information or authority is missing
 2. Check environment differences: browser, OS, node/python version
 3. Check data-dependent: does it need specific DB state or test data?
 4. Check timing: is it a race condition? Try adding delays or rapid repetition
-5. **After 3 attempts**: Record `Status: cannot_reproduce` in result with condition list
+5. If it still does not reproduce after those variations, report `partial` (or `blocked` when nothing else can proceed) and list the conditions tried in `unresolved`
    - NEVER give up immediately saying "cannot reproduce"
 
 ---
@@ -25,7 +25,7 @@ Use the relevant recovery steps. If required information or authority is missing
 1. Read the failing tests; are they testing the old (buggy) behavior?
 2. If yes: update tests to reflect correct behavior
 3. If no: your fix has side effects. Revert and try a more targeted approach
-4. `find_referencing_symbols("fixedFunction")` to check all callers
+4. Find all callers of the changed function
 5. Consider: is the function contract changing? If so, update all callers
 
 ---
@@ -36,10 +36,10 @@ Use the relevant recovery steps. If required information or authority is missing
 
 1. Add logging at each step of the execution path
 2. Binary search: is the bug before or after the midpoint?
-3. `search_for_pattern("suspicious_pattern")` to find related code
+3. Search for the suspicious pattern to find related code
 4. Check git history: `git log --oneline -20 -- path/to/file`. When was it last changed?
 5. Check: is it a dependency issue? Library version mismatch?
-6. **No progress after 5 turns**: Record current analysis in progress, switch to different hypothesis
+6. If a hypothesis keeps failing to explain the evidence, record the current analysis in progress and switch to a different hypothesis
 
 ---
 
@@ -52,8 +52,8 @@ Use the relevant recovery steps. If required information or authority is missing
    - Which endpoint/component is wrong
    - What the correct behavior should be
    - Evidence (request/response logs, stack trace)
-3. Record in result: `cross_domain_issue: {agent: "backend", description: "..."}`
-4. **Do NOT modify directly**; touching another agent's code causes conflicts
+3. In an orchestrated run where another agent owns that code, do not modify it: name the owning skill and the issue in `unresolved` so the coordinator can route it
+4. In a standalone run, fix the root cause where it lives, within the requested scope
 
 ---
 
@@ -62,7 +62,7 @@ Use the relevant recovery steps. If required information or authority is missing
 **Symptoms**: "It's slow" but no clear metric
 
 1. Establish baseline: measure current response time / render time
-2. Backend: enable SQL query logging, count queries, check `EXPLAIN ANALYZE`
+2. Backend: enable SQL query logging, count queries, check `EXPLAIN ANALYZE` (it runs the statement: plain `EXPLAIN` for one that writes)
 3. Frontend: run Lighthouse, check React DevTools Profiler
 4. Mobile: use Flutter DevTools performance tab
 5. Profile before fixing; never optimize without data
@@ -77,18 +77,10 @@ Use the relevant recovery steps. If required information or authority is missing
 2. Try: integration test instead of unit test
 3. If truly untestable: document the manual reproduction steps
 4. Add a comment in code explaining why the fix is correct
-5. Note in result: `test_limitation: "reason why automated test is not feasible"`
+5. State in the claim why an automated test is not feasible: in `unresolved` if an acceptance criterion asks for that test, otherwise in `notes`
 
 ---
 
-## Rate Limit / Quota / Memory Fallback
+## Rate Limit, Workflow State, Repeated Failures
 
-Same as the backend playbook: see `../../oma-backend/resources/error-playbook.md` §"Rate Limit / Quota Error (LLM runtime)" and §"Workflow State Unavailable".
-
----
-
-## General Principles
-
-- **After 3 failures**: If same approach fails 3 times, must try a different method
-- **Blocked**: If no progress after 5 turns, save current state, `Status: blocked`
-- **Out of scope**: Other agent's domain. Only record, do not modify directly
+Follow `../../_shared/core/runtime-errors.md`. In a standalone run, fix the root cause where it lives (§Bug Is in Another Agent's Domain).

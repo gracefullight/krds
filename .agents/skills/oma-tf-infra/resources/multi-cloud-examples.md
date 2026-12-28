@@ -29,17 +29,11 @@ resource "aws_ecs_service" "api" {
 
 ### OIDC for GitHub Actions
 ```hcl
-# Since 2023-07 AWS validates GitHub's OIDC IdP via its trusted root CA library,
-# so the thumbprint is ignored — but the AWS provider still requires the field.
-# Fetch it dynamically instead of hardcoding a value that goes stale.
-data "tls_certificate" "github" {
-  url = "https://token.actions.githubusercontent.com/.well-known/openid-configuration"
-}
-
+# `thumbprint_list` is optional: AWS validates GitHub's OIDC IdP against its
+# trusted root CA library.
 resource "aws_iam_openid_connect_provider" "github" {
-  url             = "https://token.actions.githubusercontent.com"
-  client_id_list  = ["sts.amazonaws.com"]
-  thumbprint_list = [data.tls_certificate.github.certificates[0].sha1_fingerprint]
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
 }
 
 resource "aws_iam_role" "github_actions" {
@@ -51,12 +45,22 @@ resource "aws_iam_role" "github_actions" {
       Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
-        StringEquals = { "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com" }
-        StringLike = { "token.actions.githubusercontent.com:sub" = "repo:${var.github_repo}:*" }
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+          "token.actions.githubusercontent.com:sub" = var.github_subject # a list allows more than one
+        }
       }
     }]
   })
 }
+
+# The subject names one branch or one environment, never a wildcard:
+#   repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main
+#   repo:OWNER@OWNER_ID/REPO@REPO_ID:environment:production
+# Repositories made, renamed or transferred after 2026-07-15 send these IDs
+# (`gh api repos/OWNER/REPO --jq '.owner.id, .id'`). Older ones send
+# repo:OWNER/REPO:... unless the immutable format was switched on.
+variable "github_subject" { type = string }
 ```
 
 ### Secrets Manager
@@ -94,9 +98,12 @@ resource "google_cloud_run_v2_service" "api" {
       ports { container_port = 8000 }
     }
 
-    vpc_access {
-      connector = google_vpc_access_connector.main.id
-      egress    = "ALL_TRAFFIC"
+    vpc_access { # Direct VPC egress: no connector
+      network_interfaces {
+        network    = google_compute_network.main.id
+        subnetwork = google_compute_subnetwork.main.id
+      }
+      egress = "ALL_TRAFFIC"
     }
   }
 }
@@ -118,9 +125,9 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.repository" = "assertion.repository"
   }
 
-  # GitHub has a shared issuer: restrict tokens to your organization/repository.
-  # Prefer immutable numeric owner/repository IDs when configured by the project.
-  attribute_condition = "assertion.repository_owner == '${var.github_org}' && assertion.repository == '${var.github_repo}'"
+  # GitHub has a shared issuer: restrict tokens to your organization and to one
+  # branch or environment of one repository (`github_subject`, see the AWS example).
+  attribute_condition = "assertion.repository_owner == '${var.github_org}' && assertion.sub == '${var.github_subject}'"
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
   }
@@ -145,6 +152,13 @@ resource "azurerm_container_app" "api" {
   resource_group_name          = azurerm_resource_group.main.name
   revision_mode                = "Single"
 
+  # Key Vault reference: the secret value never appears in HCL or state.
+  secret {
+    name                = "database-url"
+    key_vault_secret_id = azurerm_key_vault_secret.database_url.versionless_id
+    identity            = azurerm_user_assigned_identity.api.id
+  }
+
   template {
     min_replicas = var.api_min_instances
     max_replicas = var.api_max_instances
@@ -156,8 +170,8 @@ resource "azurerm_container_app" "api" {
       memory = "2Gi"
 
       env {
-        name  = "DATABASE_URL"
-        value = "postgresql://..."
+        name        = "DATABASE_URL"
+        secret_name = "database-url"
       }
     }
   }
@@ -174,7 +188,7 @@ resource "azuread_application_federated_identity_credential" "github" {
   description    = "GitHub Actions OIDC"
   audiences      = ["api://AzureADTokenExchange"]
   issuer         = "https://token.actions.githubusercontent.com"
-  subject        = "repo:${var.github_repo}:ref:refs/heads/main"
+  subject        = var.github_subject # exact match, see the AWS example for the formats
 }
 ```
 
@@ -195,11 +209,14 @@ resource "oci_container_instances_container_instance" "api" {
   display_name   = "${local.prefix}-api"
   
   containers {
-    image_url = "${oci_artifacts_container_repository.api.repository_url}:${var.image_tag}"
+    image_url = "ocir.${var.region}.oci.oraclecloud.com/${oci_artifacts_container_repository.api.namespace}/${oci_artifacts_container_repository.api.display_name}:${var.image_tag}"
     display_name = "api"
     
+    # Non-secret configuration only: these values are stored in state and
+    # readable on the instance. The workload fetches the credential from OCI
+    # Vault at startup through its resource principal.
     environment_variables = {
-      "DATABASE_URL" = "postgresql://..."
+      "DATABASE_SECRET_OCID" = oci_vault_secret.db_password.id
     }
   }
 }

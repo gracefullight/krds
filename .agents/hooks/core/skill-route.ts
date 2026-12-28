@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 /**
  * oh-my-agent — Skill Route Recorder
  *
@@ -20,36 +19,33 @@
  * `skills/<name>/SKILL.md`. Only skills present in `.agents/skills/` count.
  *
  * Events go to the L1 session that owns this work: the active main workflow
- * session when it belongs to this vendor session or has recent non-boundary
- * activity, otherwise a per-vendor-session `skill-routing` session (category
- * `routing`). Prompt text is never recorded — only matched trigger keywords.
+ * session when it belongs to this vendor session, otherwise a
+ * per-vendor-session `skill-routing` session (category `routing`). An agent that
+ * OMA started works for the main session. Prompt text is never recorded — only
+ * matched trigger keywords.
  *
  * Never blocks and never injects context; every failure is swallowed.
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { agyConversationId, agyProjectDir, isAgyInput } from "./agy-input.ts";
-import { emitEvent as appendStateEvent } from "./state-core.ts";
+import { isWorkflowFolder } from "./fs-utils.ts";
+import { omaHome } from "./oma-home.ts";
 import {
-  createSessionId,
-  emitEvent,
-  type OmaEvent,
-  readEvents,
-  vendorHomePayload,
-} from "./state-emit.ts";
-import {
+  emitEvent as appendStateEvent,
   atomicWriteJson,
   claimActiveSession,
+  createSessionId,
+  type OmaEvent,
+  readEvents,
   readIndex,
-} from "./state-marker.ts";
+  vendorHomePayload,
+} from "./state-core.ts";
+import { emitEvent } from "./state-emit.ts";
 import type { HandlerCtx, HandlerResult, HookInput, Vendor } from "./types.ts";
-import { getProjectDir } from "./vendor-detect.ts";
 
 export type SkillRouteSource =
-  | "user-explicit"
-  | "hook-trigger"
-  | "model-description";
+  "user-explicit" | "hook-trigger" | "model-description";
 
 export type SkillRouteStage = "suggested" | "loaded";
 
@@ -67,7 +63,7 @@ export interface SkillRoute {
 export const ROUTING_WORKFLOW = "skill-routing";
 export const ROUTING_CATEGORY = "routing";
 
-/** Mirrors keyword-detector's L1 liveness window (persistent-mode STALE_HOURS). */
+/** Mirrors keyword-detector's L1 liveness window. */
 export const ROUTE_LIVE_TTL_MS = 2 * 60 * 60 * 1000;
 
 /** Per-vendor-session route memory survives a long working session. */
@@ -133,10 +129,10 @@ function isEnded(events: OmaEvent[]): boolean {
 /**
  * Whether a main workflow session should receive routing events.
  *
- * state-boundary appends a `boundary` event to the active main session on
- * every vendor session start, which keeps an abandoned session looking fresh.
- * So freshness is judged on non-boundary events only, and a session created
- * by this very vendor session is always ours.
+ * A session belongs to the vendor session that created it, however active it
+ * is. Without a known creator its recent activity decides, and `boundary`
+ * events do not count: state-boundary appends one to the active main session on
+ * every vendor session start, also to an abandoned one.
  */
 export function isMainSessionForRouting(
   events: OmaEvent[],
@@ -145,8 +141,10 @@ export function isMainSessionForRouting(
 ): boolean {
   if (events.length === 0 || isEnded(events)) return false;
   if (vendorSid && vendorSid !== "unknown") {
-    const created = events.find((event) => event.kind === "session.created");
-    if (created?.vendorSid === vendorSid) return true;
+    const owner = events.find(
+      (event) => event.kind === "session.created",
+    )?.vendorSid;
+    if (owner && owner !== "unknown") return owner === vendorSid;
   }
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i];
@@ -244,9 +242,11 @@ export async function resolveRouteSid(
   const index = readIndex(projectDir);
 
   const main = index.active.main;
+  // An agent that OMA started has a chat id of its own but no work of its own.
+  const chat = process.env.OMA_EXECUTION_STATE ? undefined : vendorSid;
   if (
     main &&
-    isMainSessionForRouting(readEvents(projectDir, main), vendorSid, now)
+    isMainSessionForRouting(readEvents(projectDir, main), chat, now)
   ) {
     return main;
   }
@@ -353,23 +353,43 @@ export async function recordSkillRoutes(
 
 // ── Load detection ───────────────────────────────────────────
 
-/**
- * Skill names under `.agents/skills/` that have a SKILL.md. Same discovery
- * rule as skill-injector's discoverSkills (kept local to avoid an import
- * cycle: skill-injector records its suggestions through this module).
- */
-export function knownSkillNames(projectDir: string): Set<string> {
-  const names = new Set<string>();
-  const skillsDir = join(projectDir, ".agents", "skills");
+function globalSkillsRoot(): string | null {
   try {
-    for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith("_")) continue;
-      if (existsSync(join(skillsDir, entry.name, "SKILL.md"))) {
-        names.add(entry.name);
-      }
-    }
+    return omaHome();
   } catch {
-    // No skills directory — nothing to attribute.
+    return null;
+  }
+}
+
+/**
+ * Skill names that have a SKILL.md under the project's `.agents/skills/` or,
+ * for a global install (`oma install --global`), under `<OMA_HOME>/.agents/
+ * skills/`. Same discovery rule as skill-injector's discoverSkills (kept local
+ * to avoid an import cycle: skill-injector records its suggestions through
+ * this module). Symlinked skill directories count.
+ */
+export function knownSkillNames(
+  projectDir: string,
+  globalRoot: string | null = globalSkillsRoot(),
+): Set<string> {
+  const names = new Set<string>();
+  const roots = [projectDir, ...(globalRoot ? [globalRoot] : [])];
+  for (const root of roots) {
+    const skillsDir = join(root, ".agents", "skills");
+    try {
+      for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+        if (entry.name.startsWith("_")) continue;
+        if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+        if (
+          existsSync(join(skillsDir, entry.name, "SKILL.md")) &&
+          !isWorkflowFolder(skillsDir, entry.name)
+        ) {
+          names.add(entry.name);
+        }
+      }
+    } catch {
+      // No skills directory here — nothing to attribute from this root.
+    }
   }
   return names;
 }
@@ -399,27 +419,82 @@ export function explicitSkillMentions(
 const SKILL_FILE_PATTERN = /skills\/([A-Za-z0-9_.-]+)\/SKILL\.md\b/g;
 
 /**
+ * Native skill-activation tools (lowercased): Claude / Kimi `Skill`, Qwen /
+ * Copilot / opencode / Kilo `skill`, Kiro V3 `disclose_context`, Command
+ * Code `activate_skill`.
+ */
+const SKILL_TOOLS = new Set(["skill", "disclose_context", "activate_skill"]);
+
+/**
+ * Argument keys a skill tool names the skill under (`id`: opencode 2.x
+ * `skill`). Only values that are known skill names count.
+ */
+const SKILL_ARG_KEYS = ["skill", "name", "skill_name", "skillName", "id"];
+
+/** opencode 2.x `read` can open a skill by URI: `skill://<id>[/<file>]`. */
+const SKILL_URI_PATTERN = /^skill:\/\/([A-Za-z0-9_.-]+)(?:\/(SKILL\.md))?$/;
+
+/**
  * File-read tools across vendors (lowercased). The post_tool settings matcher
  * is a union across the whole handler chain, so edit tools reach this handler
  * too — writing a doc that mentions a SKILL.md path is not a skill load.
+ *
+ *   read          Claude, Cursor (`file_path`), Kimi (`path`), Copilot
+ *                 (`view` → Read, `path` → file_path), pi (`path`), opencode
+ *                 1.x / Kilo (`filePath`), opencode 2.x (`path`, or
+ *                 `skill://<id>`)
+ *   read_file     Qwen (`file_path`), Grok (`target_file`), Antigravity CLI
+ *                 (`Path`), Kiro V3, Command Code (`file_path` / `paths[]`)
+ *   read_multiple_files  Command Code (`paths[]`)
+ *   hashline_read Grok hashline toolset
+ *   view_file     other Antigravity builds (`AbsolutePath`)
+ *   fs_read       Kiro V2 (`operations[].path`)
  */
 const READ_TOOLS = new Set([
   "read",
   "read_file",
   "readfile",
+  "hashline_read",
+  "read_multiple_files",
   "view",
   "view_file",
   "fs_read",
 ]);
 
-/** Shell tools across vendors (lowercased). */
-const SHELL_TOOLS = new Set([
+/** Argument keys a file-read tool carries its path under, across vendors. */
+const READ_PATH_KEYS = [
+  "file_path",
+  "filePath",
+  "path",
+  "absolute_path",
+  "target_file",
+  "Path",
+  "AbsolutePath",
+];
+
+/**
+ * Shell tools across vendors (lowercased): Claude / Kimi / Copilot `Bash`,
+ * Claude on Windows also `PowerShell`,
+ * Cursor `Shell` (opencode 2.x `shell`), Qwen `run_shell_command`, Antigravity `run_command`, Codex
+ * `exec_command`, Grok `run_terminal_command` (internal id
+ * `run_terminal_cmd`), Kiro `execute_bash`, Command Code `shell_command`
+ * (`command` plus optional `args[]`).
+ */
+export const SHELL_TOOLS: ReadonlySet<string> = new Set([
   "bash",
+  "powershell",
   "shell",
   "run_shell_command",
   "run_command",
   "exec_command",
+  "run_terminal_command",
+  "run_terminal_cmd",
+  "execute_bash",
+  "shell_command",
 ]);
+
+/** Argument keys a shell tool carries its command under, across vendors. */
+const SHELL_COMMAND_KEYS = ["command", "cmd", "CommandLine"];
 
 /** A shell command only loads a skill when a file reader opens the SKILL.md. */
 const SHELL_READ_PATTERN =
@@ -436,11 +511,37 @@ function firstKnownSkillPath(
   return null;
 }
 
+/** String path candidates of a read tool, including Kiro's nested forms. */
+function readPathCandidates(toolInput: Record<string, unknown>): string[] {
+  const paths: string[] = [];
+  for (const key of READ_PATH_KEYS) {
+    const value = toolInput[key];
+    if (typeof value === "string") paths.push(value);
+  }
+  // Kiro: `paths[]` (V3) and `operations[].path` (V2 fs_read).
+  const list = toolInput.paths;
+  if (Array.isArray(list)) {
+    for (const value of list) if (typeof value === "string") paths.push(value);
+  }
+  const operations = toolInput.operations;
+  if (Array.isArray(operations)) {
+    for (const op of operations) {
+      if (op && typeof op === "object" && !Array.isArray(op)) {
+        const value = (op as Record<string, unknown>).path;
+        if (typeof value === "string") paths.push(value);
+      }
+    }
+  }
+  return paths;
+}
+
 /**
- * Identify the OMA skill a tool call loads, or null. Claude's `Skill` tool
+ * Identify the OMA skill a tool call loads, or null. A native skill tool
  * names the skill directly (optionally plugin-prefixed, `plugin:skill`);
- * other vendors load a skill by reading `skills/<name>/SKILL.md` through a
- * file-read tool or a file-reading shell command.
+ * otherwise a skill is loaded by reading `skills/<name>/SKILL.md` through a
+ * file-read tool or a file-reading shell command. Tool names are compared
+ * case-insensitively against exact sets, so a broad vendor matcher (Cursor's
+ * unanchored `Read` also admits `ReadMediaFile`-style names) never counts.
  */
 export function detectSkillLoad(
   toolName: string,
@@ -448,30 +549,46 @@ export function detectSkillLoad(
   knownSkills: ReadonlySet<string>,
 ): string | null {
   const tool = toolName.toLowerCase();
-  if (tool === "skill") {
-    const raw = toolInput.skill ?? toolInput.name;
-    if (typeof raw !== "string") return null;
-    const name = raw.trim().replace(/^\//, "").split(":").pop() ?? "";
-    return knownSkills.has(name) ? name : null;
+  if (SKILL_TOOLS.has(tool)) {
+    for (const key of SKILL_ARG_KEYS) {
+      const raw = toolInput[key];
+      if (typeof raw !== "string") continue;
+      const name = raw.trim().replace(/^\//, "").split(":").pop() ?? "";
+      if (knownSkills.has(name)) return name;
+    }
+    return null;
   }
   if (READ_TOOLS.has(tool)) {
-    for (const key of ["file_path", "path", "absolute_path", "target_file"]) {
-      const value = toolInput[key];
-      if (typeof value !== "string") continue;
+    for (const value of readPathCandidates(toolInput)) {
+      const uri = SKILL_URI_PATTERN.exec(value.trim());
+      if (uri) {
+        // `skill://<id>` or `skill://<id>/SKILL.md` loads the skill body;
+        // other files under the skill are resources, not a load.
+        if (uri[1] && knownSkills.has(uri[1])) return uri[1];
+        continue;
+      }
       const name = firstKnownSkillPath(value, knownSkills);
       if (name) return name;
     }
     return null;
   }
   if (SHELL_TOOLS.has(tool)) {
-    const command = toolInput.command ?? toolInput.cmd;
-    const text = Array.isArray(command)
-      ? command.filter((part) => typeof part === "string").join(" ")
-      : command;
-    if (typeof text !== "string") return null;
-    const normalized = text.replace(/\\/g, "/");
-    if (!SHELL_READ_PATTERN.test(normalized)) return null;
-    return firstKnownSkillPath(normalized, knownSkills);
+    const extraArgs = Array.isArray(toolInput.args)
+      ? toolInput.args.filter((part) => typeof part === "string").join(" ")
+      : "";
+    for (const key of SHELL_COMMAND_KEYS) {
+      const command = toolInput[key];
+      const base = Array.isArray(command)
+        ? command.filter((part) => typeof part === "string").join(" ")
+        : command;
+      if (typeof base !== "string") continue;
+      const text = extraArgs ? `${base} ${extraArgs}` : base;
+      const normalized = text.replace(/\\/g, "/");
+      if (!SHELL_READ_PATTERN.test(normalized)) continue;
+      const name = firstKnownSkillPath(normalized, knownSkills);
+      if (name) return name;
+    }
+    return null;
   }
   return null;
 }
@@ -491,18 +608,18 @@ export async function run(
   if (!projectDir) return null;
   // Cheap pre-filter before touching the filesystem.
   const tool = input.toolName.toLowerCase();
-  if (tool !== "skill") {
+  if (!SKILL_TOOLS.has(tool)) {
     if (!READ_TOOLS.has(tool) && !SHELL_TOOLS.has(tool)) return null;
-    const toolInput = input.toolInput ?? {};
-    const hasSkillFile = Object.values(toolInput).some(
-      (value) =>
-        (typeof value === "string" && value.includes("SKILL.md")) ||
-        (Array.isArray(value) &&
-          value.some(
-            (part) => typeof part === "string" && part.includes("SKILL.md"),
-          )),
-    );
-    if (!hasSkillFile) return null;
+    // Nested inputs (Kiro `operations[].path`) are covered by serializing.
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(input.toolInput ?? {});
+    } catch {
+      return null;
+    }
+    if (!serialized.includes("SKILL.md") && !serialized.includes("skill://")) {
+      return null;
+    }
   }
 
   const known = knownSkillNames(projectDir);
@@ -511,7 +628,7 @@ export async function run(
   if (!skill) return null;
 
   await recordSkillRoutes(
-    { projectDir, vendor: ctx.vendor, vendorSid: ctx.sid },
+    { projectDir, vendor: ctx.host ?? ctx.vendor, vendorSid: ctx.sid },
     [
       {
         skill,
@@ -522,51 +639,4 @@ export async function run(
     ],
   );
   return null;
-}
-
-// ── Standalone entry (direct bun invocation / vendor hook subprocess) ──
-
-async function main() {
-  const raw = readFileSync(0, "utf-8");
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    process.exit(0);
-  }
-
-  const toolCall = parsed.toolCall as
-    | { name?: unknown; args?: unknown }
-    | undefined;
-  const isAgy = isAgyInput(parsed) || typeof toolCall?.name === "string";
-  const vendor: Vendor = isAgy ? "antigravity" : "claude";
-  const projectDir = isAgy
-    ? agyProjectDir(parsed) || ((parsed.cwd as string | undefined) ?? "")
-    : getProjectDir(vendor, parsed);
-  const sid = isAgy
-    ? (agyConversationId(parsed) ?? undefined)
-    : ((parsed.session_id as string | undefined) ??
-      (parsed.sessionId as string | undefined));
-  const toolName = isAgy
-    ? String(toolCall?.name ?? "")
-    : String(parsed.tool_name ?? parsed.toolName ?? "");
-  const toolInput = (
-    isAgy ? toolCall?.args : (parsed.tool_input ?? parsed.toolInput)
-  ) as Record<string, unknown> | undefined;
-
-  await run(
-    {
-      kind: "post_tool",
-      toolName,
-      toolInput: toolInput ?? {},
-      cwd: projectDir,
-    },
-    { vendor, cwd: projectDir, sid },
-  );
-  if (isAgy) console.log("{}");
-  process.exit(0);
-}
-
-if (import.meta.main) {
-  main().catch(() => process.exit(0));
 }

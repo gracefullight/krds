@@ -39,21 +39,6 @@
     ]
   },
   "mcpServers": {
-    "serena": {
-      "command": "serena",
-      "args": [
-        "start-mcp-server",
-        "--context",
-        "ide",
-        "--project",
-        ".",
-        "--open-web-dashboard",
-        "false"
-      ],
-      "env": {
-        "SERENA_LOG_LEVEL": "info"
-      }
-    },
     "chrome-devtools": {
       "command": "npx",
       "args": [
@@ -62,6 +47,13 @@
         "--no-usage-statistics",
         "--isolated"
       ]
+    },
+    "oma-code": {
+      "command": "oma-code",
+      "args": [
+        "mcp"
+      ],
+      "trust": true
     }
   },
   "privacy": {

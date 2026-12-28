@@ -2,8 +2,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ensureSessionStorage } from "./session-storage.ts";
+import { sessionDir } from "./state-core.ts";
 import { withSessionWriteLock } from "./state-index-lock.ts";
-import { sessionDir } from "./state-marker.ts";
 import type { MemoryFact } from "./vendor-renderer.ts";
 
 /**
@@ -18,7 +18,7 @@ import type { MemoryFact } from "./vendor-renderer.ts";
  * Privacy (D57): logs are local-debug artifacts. They are created with
  * user-only permissions where supported, secret patterns are redacted before
  * write, and they live under `.agents/state/` (gitignored) and are never copied
- * into Serena mirrors (the mirror reads `events.jsonl` only).
+ * into a mirror of the session (a mirror reads `events.jsonl` only).
  */
 
 // Default secret shapes. Extend at runtime via OMA_REDACT_PATTERNS (comma-
@@ -73,6 +73,16 @@ export function redactSecrets(text: string, extra: RegExp[] = []): string {
     });
   }
   return out;
+}
+
+/** Projected text can leave this host. Include short and quoted credentials. */
+export function redactHandoffText(text: string): string {
+  return redactSecrets(text, [
+    /(?:https?|ssh):\/\/[^\s/]+@/gi,
+    /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*/g,
+    /\b(?:Bearer\s+|github_pat_|sk-|gh[pousr]_)\S+/gi,
+    /(token|password|passwd|api[_-]?key|secret|access[_-]?key)(["']?\s*[:=]\s*)(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|\S+)/gi,
+  ]);
 }
 
 export interface InjectLogEntry {

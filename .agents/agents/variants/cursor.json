@@ -4,8 +4,12 @@
   "destDir": ".cursor/agents",
   "modelDefault": "inherit",
   "toolsDefault": [],
-  "protocolPath": ".agents/skills/_shared/core/quality-principles.md",
   "agents": {
+    "engineer": {
+      "extra": {
+        "is_background": true
+      }
+    },
     "backend-engineer": {
       "extra": {
         "is_background": true
@@ -18,31 +22,24 @@
     },
     "db-engineer": {
       "extra": {
-        "readonly": true
+        "is_background": true
       }
     },
-    "architecture-reviewer": {
-      "extra": {
-        "readonly": true
-      }
-    },
+    "architecture-reviewer": {},
     "debug-investigator": {},
     "mobile-engineer": {
       "extra": {
         "is_background": true
       }
     },
-    "pm-planner": {
-      "extra": {
-        "readonly": true
-      }
-    },
+    "pm-planner": {},
     "qa-reviewer": {
       "extra": {
         "readonly": true,
         "is_background": true
       }
     },
+    "judge": {},
     "tf-infra-engineer": {
       "extra": {
         "is_background": true
@@ -51,6 +48,16 @@
     "docs-curator": {
       "extra": {
         "is_background": true
+      }
+    },
+    "refactor-engineer": {
+      "extra": {
+        "is_background": true
+      }
+    },
+    "research-explorer": {
+      "extra": {
+        "readonly": true
       }
     }
   }

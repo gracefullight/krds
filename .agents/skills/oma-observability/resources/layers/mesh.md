@@ -1,15 +1,8 @@
----
-otel_spec: "1.x (stable API/SDK)"
-otel_semconv: "1.43.0 (2026-07)"
-tools:
-  - "Istio: 1.22+; Envoy: 1.29+; OTel Operator: v0.100+"
----
-
 # Service Mesh Observability
 
 ## 1. Why the Service Mesh Has Its Own Observability File
 
-The service mesh is classified as a **L4-L7 hybrid layer** in the taxonomy defined in `resources/standards.md §OSI Boundary Decision`. It differs from the adjacent L4-transport layer in a fundamental way: the mesh proxy (sidecar or ambient agent) operates at the HTTP/gRPC framing level, not at raw TCP socket level.
+The service mesh is classified as a **L4-L7 hybrid layer** in the taxonomy defined in `resources/standards.md` (OSI boundary decision). It differs from the adjacent L4-transport layer in a fundamental way: the mesh proxy (sidecar or ambient agent) operates at the HTTP/gRPC framing level, not at raw TCP socket level.
 
 Three properties make mesh observability distinct enough to warrant a dedicated file:
 
@@ -21,12 +14,12 @@ Three properties make mesh observability distinct enough to warrant a dedicated 
 
 ---
 
-## 2. Service Mesh Options (as of 2026-Q2)
+## 2. Service Mesh Options
 
 | Mesh | CNCF Status | Proxy engine | Deployment modes | Primary differentiator |
 |------|------------|-------------|-----------------|----------------------|
-| **Istio** | Graduated | Envoy | Sidecar, Ambient (ztunnel + waypoint) | Richest Envoy telemetry; Telemetry API v2; OTLP direct export since 1.22 |
-| **Linkerd** | Graduated | linkerd2-proxy (Rust) | Sidecar only | Lightweight; minimal CPU overhead; built-in mTLS; own propagator headers |
+| **Istio** | Graduated | Envoy | Sidecar, Ambient (ztunnel + waypoint) | Richest Envoy telemetry; Telemetry API `telemetry.istio.io/v1` and OTLP/HTTP trace export (Istio 1.22+) |
+| **Linkerd** | Graduated | linkerd2-proxy (Rust) | Sidecar only | Lightweight; minimal CPU overhead; built-in mTLS; proxy propagates W3C and B3 headers |
 | **Envoy** | Graduated | Self | Standalone gateway or sidecar | Proxy engine underlying Istio; also deployed as standalone API gateway |
 | **Consul Connect** | Not CNCF | Envoy (via xDS) | Sidecar | HashiCorp ecosystem; strong multi-datacenter support |
 | **Kuma** | CNCF Sandbox | Envoy (via xDS) | Sidecar, Universal (VM) | Multi-cloud and multi-zone; Kong-backed |
@@ -47,18 +40,19 @@ Envoy exposes golden signals per **listener** (inbound) and **cluster** (outboun
 | Error rate | `istio_requests_total{response_code=~"5.."}` | Subset of throughput labels |
 | Latency p50/p95/p99 | `istio_request_duration_milliseconds` | Histogram; disable per-endpoint if >1000 pods |
 | Saturation (pending) | `envoy_cluster_upstream_rq_pending_total` | Per cluster |
-| mTLS handshake errors | `istio_tcp_connections_closed_total` | Proxy-level |
+| mTLS handshake errors | `envoy_listener_ssl_connection_error`, `envoy_listener_ssl_fail_verify_*` | Per listener; Istio sends them only when `proxyStatsMatcher` includes them |
 
-Istio 1.22+ Telemetry API disables `destination_service_name` by default at high pod counts to cap cardinality. Override only after confirming cardinality budget in `resources/meta-observability.md`.
+`istio_requests_total` multiplies source × destination × method × response code, and adding per-path or per-endpoint tags exceeds a Prometheus series budget quickly. Remove high-cardinality tags with Telemetry API metric overrides (`tagOverrides` with `operation: REMOVE`) or aggregate in a Collector `transform` processor, and confirm the cardinality budget in `resources/meta-observability.md` before adding tags.
 
 ### 3.2 Distributed Traces
 
-Envoy automatically creates **ingress and egress spans** for every HTTP/gRPC call that traverses the proxy. Each span captures:
+Envoy automatically creates **ingress and egress spans** for every HTTP/gRPC call that traverses the proxy. Their attributes have Envoy's own names, not the OpenTelemetry names, even when it sends OTLP:
 
-- `http.request.method`, `http.response.status_code`, `url.full` (Stable semconv)
-- `service.peer.name` derived from Envoy cluster name (Development semconv; successor to the deprecated `peer.service`)
-- mTLS peer identity (SPIFFE SVID) via `tls.*` attributes (Development semconv; see `resources/standards.md §3`)
-- `x-request-id` correlation ID (Istio-specific; carries across internal calls)
+- `http.method`, `http.status_code`, `http.url`: all strings. A 5xx, and a 4xx on a client span, sets the span status to error.
+- `upstream_cluster.name`, `peer.address`; `response_flags` says why the proxy itself failed a request (`UF`: no connection, `NR`: no route)
+- `guid:x-request-id`: the `x-request-id` of the call
+
+A query or a sampling rule on `http.response.status_code` misses these spans: use the span status, or read both names. The mTLS identity of the caller is not on the span but in the access log (Section 8).
 
 Spans are created without SDK changes. The caveat is that without application-level header forwarding, each service starts a **new root span** rather than contributing to the existing trace. This is the context propagation problem addressed in Section 5.
 
@@ -75,21 +69,19 @@ Structured access log format (JSON) is required for trace correlation:
   "upstream_cluster": "%UPSTREAM_CLUSTER%",
   "response_code": "%RESPONSE_CODE%",
   "duration": "%DURATION%",
-  "source_principal": "%DOWNSTREAM_PEER_SUBJECT%"
+  "source_principal": "%DOWNSTREAM_PEER_URI_SAN%"
 }
 ```
 
-> Envoy command operators `%TRACE_ID%` and `%SPAN_ID%` (available since Envoy 1.25) extract the W3C `traceparent` context Envoy itself emitted. Using `%REQ(X-B3-TRACEID)%` is only correct if the upstream explicitly sent the B3 header. Since this skill standardizes on W3C (see §6 Propagator Headers), prefer the command operators.
+> Envoy command operators `%TRACE_ID%` and `%SPAN_ID%` extract the W3C `traceparent` context Envoy itself emitted. Using `%REQ(X-B3-TRACEID)%` is only correct if the upstream explicitly sent the B3 header. Since this skill standardizes on W3C (see §6 Propagator Headers), prefer the command operators.
 
 ### 3.4 mTLS Certificate Observability
 
-Istio exposes certificate expiry and rotation events as Prometheus metrics:
+Istio exposes these Prometheus metrics:
 
-- `citadel_server_csr_count`: certificate signing request volume
-- `pilot_xds_pushes{type="sds"}`: SDS secret delivery (certificate rotation)
-- Cert expiry: scraped from `istio-proxy` via `/pki` endpoint, alertable as a PrometheusRule
-
-Cross-reference: `signals/privacy.md §Security Context (TLS attrs Development)` for attribute stability notes.
+- `istio_agent_cert_expiry_seconds` (each proxy): time left of the workload certificate. It lives 24 h and is renewed at half of that by default, so less than 10 h means that the renewal fails.
+- `citadel_server_root_cert_expiry_seconds`, `citadel_server_cert_chain_expiry_seconds` (istiod): time left of the CA certificates; Section 8 has the alert for the root
+- `citadel_server_csr_count`, `citadel_server_success_cert_issuance_count` (istiod): certificates requested and issued
 
 ---
 
@@ -97,9 +89,9 @@ Cross-reference: `signals/privacy.md §Security Context (TLS attrs Development)`
 
 ### 4.1 Envoy OTLP Tracer
 
-Since Envoy 1.29, the built-in OTLP tracer exports spans directly over OTLP/HTTP to any OTel-compatible backend or OTel Collector, replacing the older Zipkin and Jaeger tracers.
+Since Envoy 1.29, the built-in OpenTelemetry tracer exports spans over OTLP/HTTP as well as OTLP/gRPC to any OTel-compatible backend or OTel Collector, with resource detectors and a configurable sampler.
 
-Istio 1.22 surfaces this via the **Telemetry API** `opentelemetry` provider type, which avoids editing raw Envoy bootstrap config.
+Istio 1.22 surfaces this via the `opentelemetry` extension provider in MeshConfig, which a **Telemetry API** resource selects; this avoids editing raw Envoy bootstrap config.
 
 ### 4.2 Telemetry CR (Istio 1.22+)
 
@@ -130,11 +122,11 @@ spec:
 #           environment: {}
 ```
 
-The `resourceDetectors.environment` block activates the **Environment Resource Detector**, which reads `OTEL_RESOURCE_ATTRIBUTES` from the proxy environment and enriches every span with `service.name`, `service.namespace`, `k8s.pod.name`, and `k8s.node.name` (Stable semconv) automatically.
+The `resourceDetectors.environment` block activates the **Environment Resource Detector**, which reads `OTEL_RESOURCE_ATTRIBUTES` from the proxy environment and adds those attributes to the exported resource.
 
 ### 4.3 Custom Samplers (Envoy 1.29+)
 
-Envoy 1.29 introduced the OTel Sampler interface, allowing parent-based or trace-ID-ratio samplers to be configured without patching application code. Tail-based sampling decisions are still made at the Collector tier; see `resources/transport/sampling-recipes.md` for tail-sampler configuration.
+Envoy 1.29 added a configurable sampler to the OpenTelemetry tracer; current Envoy ships always-on, parent-based, trace-ID-ratio, CEL, and Dynatrace samplers. In Istio, custom samplers are configured through MeshConfig. Tail-based sampling decisions are still made at the Collector tier; see `resources/transport/sampling-recipes.md` for tail-sampler configuration.
 
 ---
 
@@ -144,7 +136,7 @@ Envoy 1.29 introduced the OTel Sampler interface, allowing parent-based or trace
 
 The mesh sidecar creates spans but cannot inject `traceparent` into the application's outbound HTTP calls by itself. If the application does not read the incoming `traceparent` header and forward it on outbound calls, Envoy on the egress side starts a **new trace**, breaking the trace chain. The result is a trace forest of disconnected single-hop spans rather than a unified distributed trace.
 
-This is anti-pattern #1 for mesh observability: mesh-only tracing without application header forwarding.
+This is the primary mesh tracing pitfall: mesh-only tracing without application header forwarding. The mesh also sees only network hops; database queries, cache reads, and business logic stay invisible until the application carries an SDK (Section 7).
 
 ### 5.2 Solution A: Application-Level Propagator Library
 
@@ -152,14 +144,16 @@ Add the W3C Trace Context propagator to the application SDK. The SDK reads `trac
 
 ```python
 # Python example (opentelemetry-sdk)
+from opentelemetry.baggage.propagation import W3CBaggagePropagator
 from opentelemetry.propagate import set_global_textmap
 from opentelemetry.propagators.composite import CompositePropagator
-from opentelemetry.propagators.b3 import B3MultiFormat
-from opentelemetry import propagate
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
+# One format inside; B3 is read at the ingress gateway. Add B3MultiFormat() only
+# while a service inside understands nothing else.
 set_global_textmap(CompositePropagator([
-    propagate.get_global_textmap(),  # W3C TraceContext + Baggage
-    B3MultiFormat(),                  # B3 for Zipkin-legacy services
+    TraceContextTextMapPropagator(),
+    W3CBaggagePropagator(),
 ]))
 ```
 
@@ -167,7 +161,7 @@ set_global_textmap(CompositePropagator([
 
 The **OpenTelemetry Operator** (`github.com/open-telemetry/opentelemetry-operator`) injects the OTel SDK init container and environment variables into Pods automatically via a mutating webhook, without any application code change.
 
-Supported language runtimes: Java, NodeJS, Python, .NET, Go, Apache HTTPD, Nginx.
+Supported language runtimes: Java, NodeJS, Python, .NET, Go, PHP, Ruby, Apache HTTPD, Nginx.
 
 **Step 1; Deploy the Instrumentation CR:**
 
@@ -183,20 +177,17 @@ spec:
   propagators:
     - tracecontext   # W3C traceparent / tracestate
     - baggage        # W3C baggage
-    - b3             # B3 single-header (Zipkin legacy compatibility)
   sampler:
     type: parentbased_traceidratio
     argument: "0.1"
-  java:
-    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-java:latest
   nodejs:
-    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-nodejs:latest
-  python:
-    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-python:latest
-  dotnet:
-    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-dotnet:latest
-  go:
-    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-go:latest
+    env:             # Node.js sends gRPC by default, the others HTTP
+      - name: OTEL_EXPORTER_OTLP_ENDPOINT
+        value: http://otel-collector.observability.svc.cluster.local:4317
+  # No `image` lines: the operator uses the versions it was released with.
+  # Pin one only when you need another version:
+  # java:
+  #   image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-java:<version>
 ```
 
 **Step 2; Activate per Pod via annotation:**
@@ -208,7 +199,7 @@ metadata:
     # or: inject-nodejs, inject-python, inject-dotnet, inject-go
 ```
 
-The Operator injects the SDK agent, sets `OTEL_EXPORTER_OTLP_ENDPOINT`, and configures the propagator list. The sidecar then sees correctly formed `traceparent` headers on all outbound calls, connecting mesh spans to application spans in a single trace.
+The Operator injects the SDK agent, sets `OTEL_EXPORTER_OTLP_ENDPOINT`, and configures the propagator list. The sidecar then sees correctly formed `traceparent` headers on all outbound calls, connecting mesh spans to application spans in a single trace. Check it with one request: its trace must contain every hop.
 
 ---
 
@@ -221,18 +212,16 @@ Cross-reference: `resources/boundaries/cross-application.md` for full propagator
 | `traceparent` | W3C Trace Context L1 | W3C-compliant SDKs, Envoy OTLP, Istio | Recommended default for all new deployments |
 | `tracestate` | W3C Trace Context L1 | Same as above | Vendor-specific trace flags; opaque to intermediaries |
 | `baggage` | W3C Baggage | OTel SDK, Istio | Key-value propagation; strip PII at ingress gateway |
-| `x-b3-traceid` | B3 (Zipkin) | Envoy B3 propagator, Linkerd (legacy compat) | 128-bit; use B3 multi-header format |
+| `x-b3-traceid` | B3 (Zipkin) | Envoy B3 propagator, Linkerd proxy | 128-bit; use B3 multi-header format |
 | `x-b3-spanid` | B3 (Zipkin) | Same | 64-bit |
 | `x-b3-parentspanid` | B3 (Zipkin) | Same | 64-bit; absent on root spans |
 | `x-b3-sampled` | B3 (Zipkin) | Same | `1` = keep, `0` = drop; overrides downstream sampler |
 | `x-request-id` | Envoy / Istio internal | Istio sidecar injected | Stable correlation ID across retries; not a trace ID |
-| `x-ot-span-context` | OpenTracing (legacy) | Envoy OpenTracing tracer | Deprecated; replaced by OTLP tracer in Envoy 1.29+ |
-| `l5d-ctx-trace` | Linkerd | linkerd2-proxy | Linkerd trace context; not W3C-compatible |
-| `l5d-ctx-span` | Linkerd | linkerd2-proxy | Current span identifier in Linkerd format |
-| `l5d-ctx-parent` | Linkerd | linkerd2-proxy | Parent span reference |
-| `l5d-ctx-deadline` | Linkerd | linkerd2-proxy | Deadline propagation (timeout budget) |
+| `x-ot-span-context` | LightStep (legacy) | Envoy LightStep tracer | Legacy; Envoy 1.24+ does not ship that tracer, so use the Envoy OpenTelemetry tracer |
 
-**Cross-mesh compatibility rule:** when Istio and Linkerd coexist (or when a service exits the mesh boundary to an external system), standardize on W3C `traceparent` / `tracestate` as the translation surface. Configure each mesh's propagator list to include W3C as the first entry. Translate Linkerd `l5d-ctx-*` headers to W3C at the mesh boundary gateway to avoid split-brain traces.
+**Cross-mesh compatibility rule:** when Istio and Linkerd coexist (or when a service exits the mesh boundary to an external system), standardize on W3C `traceparent` / `tracestate` as the translation surface. Configure each mesh's propagator list to include W3C as the first entry.
+
+**Linkerd:** the Linkerd proxy propagates both W3C and B3 trace headers and, when a request carries both, forwards only the W3C headers. It emits a span only for requests that already carry a trace header, and exports to any collector that accepts the OpenTelemetry protocol. The application must still copy the trace headers from inbound to outbound requests; confirm details in the current Linkerd distributed-tracing docs.
 
 ---
 
@@ -268,13 +257,12 @@ For Collector topology options see `resources/transport/collector-topology.md`.
 
 When Istio PeerAuthentication is set to `STRICT` mode, all pod-to-pod traffic is encrypted with mTLS. The mesh then exposes security context as observable attributes:
 
-- **TLS version**: `tls.protocol.version` (Development tier per semconv 1.43.0; see `resources/standards.md §Semconv Stability Tiers`)
-- **Cipher suite**: `tls.cipher` (Development tier)
+- **TLS version and cipher suite**: in the Envoy access log via `%DOWNSTREAM_TLS_VERSION%` and `%DOWNSTREAM_TLS_CIPHER%`; record them as `tls.protocol.version` and `tls.cipher` (Development tier)
 - **Certificate expiry**: alertable via PrometheusRule on `citadel_server_root_cert_expiry_timestamp`
-- **SPIFFE peer identity**: available in Envoy access log via `%DOWNSTREAM_PEER_SUBJECT%`; identifies source workload for zero-trust audit
+- **SPIFFE peer identity**: available in Envoy access log via `%DOWNSTREAM_PEER_URI_SAN%`; identifies source workload for zero-trust audit
 
 ```yaml
-# PrometheusRule: alert when any Istio cert expires within 7 days
+# PrometheusRule: alert when the Istio root certificate expires within 7 days
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -294,8 +282,6 @@ spec:
             summary: "Istio root certificate expires in fewer than 7 days"
 ```
 
-Cross-reference: `resources/signals/privacy.md §Security Context` for TLS attribute stability notes.
-
 ---
 
 ## 9. Sampling Considerations
@@ -309,44 +295,15 @@ Istio's default sampling rate is **1%** (`randomSamplingPercentage: 1.0`). At 1%
 | High-traffic SLO critical path | Tail-based at Collector | Collector `tail_sampling` processor |
 | Canary release tracing | 100% on canary subset | Telemetry CR scoped to canary namespace or label |
 
-Tune via the Telemetry API `samplingPercentage` field (Istio 1.22+) or by configuring a custom OTel Sampler via Envoy 1.29+. For tail-based sampling (retain error traces, drop successful traces after SLO window), configure at the gateway Collector tier as documented in `resources/transport/sampling-recipes.md`.
+Tune via the Telemetry API `randomSamplingPercentage` field or by configuring a custom OTel Sampler via Envoy 1.29+. For tail-based sampling (retain error traces, drop successful traces after SLO window), configure at the gateway Collector tier as documented in `resources/transport/sampling-recipes.md`.
 
 ---
 
-## 10. Matrix Coverage Reference (mesh row)
-
-These cells from `resources/matrix.md` are the primary coverage drivers for this file:
-
-| matrix cell | symbol | artifact |
-|------------|--------|---------|
-| mesh × cross-application × traces | PASS | Zero-code L7 trace continuity; primary use case of the mesh layer |
-| mesh × multi-tenant × traces | PASS | `tenant.id` via W3C Baggage; proxy can enforce baggage scrubbing at gateway |
-| mesh × release × traces | PARTIAL | Canary routing rules are observable; `service.version` on spans; trace continuity requires OTel Operator CR |
-| mesh × privacy × * | PASS | mTLS config observability; baggage scrubbing; SPIFFE identity in access log |
-| mesh × slo × metrics | PASS | Envoy request rate + error rate are primary SLI sources |
-
----
-
-## 11. Anti-Patterns
-
-The following are anti-patterns for this layer. They are candidates for inclusion in `resources/anti-patterns.md`.
-
-| # | Anti-pattern | Impact | Remedy |
-|---|-------------|--------|--------|
-| AP-M1 | Mesh-only tracing without application SDK | Spans cover network hops only; DB queries, business logic, and external API calls invisible | Deploy OTel Operator Instrumentation CR to inject SDK into all application pods |
-| AP-M2 | W3C Trace Context not standardized across meshes | Linkerd and Istio produce disconnected trace forests when a request crosses mesh boundaries | Configure W3C as first propagator in both meshes; translate at boundary gateway |
-| AP-M3 | Default 1% Istio sampling rate in production without awareness | First trace visible only after 100 requests; low-traffic endpoints never appear in trace backend | Raise to 10% baseline; use tail-based sampling at Collector for cost control |
-| AP-M4 | OTel Operator Instrumentation CR not deployed | `traceparent` not forwarded by application code; mesh spans are disconnected root spans | Deploy `Instrumentation` CR and annotate all application Deployments |
-| AP-M5 | Cardinality explosion from per-endpoint Envoy labels | `istio_requests_total` with high-cardinality `destination_service_name` × `source_workload` × URL path exceeds Prometheus cardinality budget | Use Telemetry API to suppress high-cardinality labels; aggregate at Collector metric transform processor |
-
----
-
-## 12. References
+## 10. References
 
 
 Internal cross-references:
 - `resources/standards.md`: normative semconv stability tiers and W3C Trace Context requirements
-- `resources/matrix.md`: full 112-cell coverage map (mesh row)
 - `resources/transport/sampling-recipes.md`: tail-based sampling at Collector tier
 - `resources/transport/collector-topology.md`: DaemonSet vs sidecar Collector topology
 - `resources/meta-observability.md`: cardinality guardrails and pipeline self-health
@@ -354,15 +311,15 @@ Internal cross-references:
 - `resources/boundaries/cross-application.md`: full propagator compatibility matrix
 - `resources/boundaries/multi-tenant.md`: baggage-based tenant attribution
 - `resources/boundaries/release.md`: canary trace routing with `service.version`
-- `resources/signals/privacy.md`: TLS attribute stability and mTLS security context
+- `resources/signals/privacy.md`: baggage PII rules at the ingress gateway
 - `resources/signals/traces.md`: OTel SDK trace patterns for application layer
 
-## References
+External:
 
 - Istio observability concepts: <https://istio.io/latest/docs/concepts/observability/>
 - Istio OpenTelemetry tracing task: <https://istio.io/latest/docs/tasks/observability/distributed-tracing/opentelemetry/>
 - Envoy + Istio OTel features (2024): <https://opentelemetry.io/blog/2024/new-otel-features-envoy-istio/>
 - OTel Operator GitHub: <https://github.com/open-telemetry/opentelemetry-operator>
-- Linkerd observability and propagator docs: <https://linkerd.io/2.15/features/distributed-tracing/>
+- Linkerd distributed tracing: <https://linkerd.io/2-edge/tasks/distributed-tracing/>
 - W3C Trace Context L1: <https://www.w3.org/TR/trace-context/>
-- OTel semconv `tls.*`: <https://opentelemetry.io/docs/specs/semconv/attributes-registry/tls/>
+- OTel semconv `tls.*`: <https://opentelemetry.io/docs/specs/semconv/registry/attributes/tls/>

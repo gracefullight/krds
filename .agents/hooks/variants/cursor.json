@@ -29,7 +29,7 @@
       {
         "hook": "scm-guard.ts",
         "matcher": "Shell",
-        "timeout": 3
+        "timeout": 14
       },
       {
         "hook": "code-intelligence-guard.ts",
@@ -42,10 +42,11 @@
         "timeout": 5
       }
     ],
-    "afterFileEdit": [
+    "postToolUse": [
       {
-        "hook": "refactor-guard.ts",
-        "timeout": 5
+        "hook": "skill-route.ts",
+        "matcher": "Read|Shell",
+        "timeout": 3
       }
     ],
     "stop": [

@@ -1,0 +1,55 @@
+{
+  "versions": {
+    "oma-code": "0.3.3"
+  },
+  "platforms": {
+    "darwin-arm64": {
+      "oma-code": {
+        "url": "https://github.com/first-fluke/oh-my-agent/releases/download/oma-code-v0.3.3/oma-code-darwin-arm64.gz",
+        "sha256": "2f679187e08e2e5a150396da28c2c805cb2076c357c4389a0d532fda7bbda3a7"
+      }
+    },
+    "darwin-x64": {
+      "oma-code": {
+        "url": "https://github.com/first-fluke/oh-my-agent/releases/download/oma-code-v0.3.3/oma-code-darwin-x64.gz",
+        "sha256": "09de4dabfd30bc292acd868476448fdb2c5aab90e081e28d9cd13a7d27326bbf"
+      }
+    },
+    "linux-arm64": {
+      "oma-code": {
+        "url": "https://github.com/first-fluke/oh-my-agent/releases/download/oma-code-v0.3.3/oma-code-linux-arm64.gz",
+        "sha256": "a246d83ade5d8c676599da61681513c1d418c9d679721207bcec16c9b0964f80"
+      }
+    },
+    "linux-arm64-musl": {
+      "oma-code": {
+        "url": "https://github.com/first-fluke/oh-my-agent/releases/download/oma-code-v0.3.3/oma-code-linux-arm64.gz",
+        "sha256": "a246d83ade5d8c676599da61681513c1d418c9d679721207bcec16c9b0964f80"
+      }
+    },
+    "linux-x64": {
+      "oma-code": {
+        "url": "https://github.com/first-fluke/oh-my-agent/releases/download/oma-code-v0.3.3/oma-code-linux-x64.gz",
+        "sha256": "4bed9fb66c8bdefbc64f91758ea04a6d54986f8d400bcb28f14f4052a0b46342"
+      }
+    },
+    "linux-x64-musl": {
+      "oma-code": {
+        "url": "https://github.com/first-fluke/oh-my-agent/releases/download/oma-code-v0.3.3/oma-code-linux-x64.gz",
+        "sha256": "4bed9fb66c8bdefbc64f91758ea04a6d54986f8d400bcb28f14f4052a0b46342"
+      }
+    },
+    "win32-arm64": {
+      "oma-code": {
+        "url": "https://github.com/first-fluke/oh-my-agent/releases/download/oma-code-v0.3.3/oma-code-win32-arm64.exe.gz",
+        "sha256": "0bd4d73e5b7093dd1e967888eb3b60b2d63894552291c0be0a2f61a0bd6d96b6"
+      }
+    },
+    "win32-x64": {
+      "oma-code": {
+        "url": "https://github.com/first-fluke/oh-my-agent/releases/download/oma-code-v0.3.3/oma-code-win32-x64.exe.gz",
+        "sha256": "7933ea1511b36a53427d1b9eb0db72b4db70272a9d34f4340a89403fe090f4c7"
+      }
+    }
+  }
+}

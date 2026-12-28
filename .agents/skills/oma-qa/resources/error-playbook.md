@@ -14,7 +14,7 @@ Use the relevant recovery steps. If required information or authority is missing
 3. If `npm audit`: check the lockfile, registry access, and selected dependency scope. A narrower audit does not clear unreviewed dependencies; record exclusions.
 4. If `bandit`: check Python path; may need `python -m bandit`
 5. If `lighthouse`: requires a running server; note if server not available
-6. **If tool unavailable**: Fall back to manual review, record `tool_unavailable: ["tool_name"]` in result
+6. **If tool unavailable**: Fall back to manual review; name the tool and the checks it would have covered as a verification gap in the report and in the claim: in `unresolved` if an acceptance criterion needs that tool, otherwise in `notes`
 
 ---
 
@@ -52,7 +52,7 @@ Use the relevant recovery steps. If required information or authority is missing
    - Missing pagination
    - Large bundle imports
    - No code splitting
-3. Report findings with `static_analysis_only: true` flag
+3. Label these findings as static-analysis-only in the report, and list the unmeasured metrics as verification gaps
 4. Recommend specific metrics to measure when environment is available
 
 ---
@@ -63,31 +63,16 @@ Use the relevant recovery steps. If required information or authority is missing
 
 1. Prioritize: auth/security-critical files first
 2. Use pattern search to find high-risk areas:
-   - `search_for_pattern("password|secret|token|api_key")`
-   - `search_for_pattern("execute|eval|innerHTML")`
+   - `password|secret|token|api_key`
+   - `execute|eval|innerHTML`
 3. Review critical paths: auth flow, payment, data mutation
-4. Note in report: `scope_coverage: "critical paths only, full audit requires more"`
+4. State the reviewed scope in the report and list the unreviewed areas as verification gaps (claim `unresolved`)
 
 ---
 
-## Rate Limit / Quota Error
+## Rate Limit, Workflow State, Repeated Failures
 
-**Symptoms**: `429`, `RESOURCE_EXHAUSTED`, `rate limit exceeded`
-
-1. Identify the source. An expected rate-limit response from the application under review is a test result, not an agent-provider quota failure.
-2. For provider quota exhaustion, stop affected provider calls and record the unavailable checks; continue independent authorized work when possible.
-3. Preserve injected session/task/run IDs and the claim path. Save progress/results under the configured memory base using the task/run-scoped names in `../../_shared/runtime/memory-protocol.md`.
-4. Use a valid claim status (`partial`, `blocked`, or `failed`) with the actual cause and unresolved work per `../../_shared/runtime/result-contract.md`; do not invent a `quota_exceeded` status.
-
----
-
-## Coordination File Unavailable
-
-Use native file tools and the configured durable memory base per the shared
-memory/result contract. Code-intelligence availability is independent of file
-memory. Record a path/permission error and preserve available evidence in an
-authorized durable artifact location; report the actual saved path rather than
-claiming a missing receipt or substituting an undisclosed `/tmp` result.
+Follow `../../_shared/core/runtime-errors.md`.
 
 ---
 
@@ -95,4 +80,4 @@ claiming a missing receipt or substituting an undisclosed `/tmp` result.
 
 - **False positive prevention**: Keep uncertain hypotheses separate from confirmed defect findings; state the check needed to resolve each gap
 - **Blocked**: Record a material unavailable prerequisite and affected work; use an accurate result status and continue independent work when possible
-- **No code modification**: QA only reports; delegate code changes to the appropriate agent
+- **No code modification by default**: QA reports; change code only when explicitly requested, otherwise route the fix to the owning agent

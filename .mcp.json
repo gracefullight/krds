@@ -7,12 +7,11 @@
         "FIGMA_API_KEY": "${FIGMA_API_KEY}"
       }
     },
-    "serena": {
-      "command": "oma",
-      "args": ["bridge", "--context", "oma"],
-      "env": {
-        "SERENA_LOG_LEVEL": "info"
-      }
+    "oma-code": {
+      "command": "oma-code",
+      "args": [
+        "mcp"
+      ]
     }
   }
 }

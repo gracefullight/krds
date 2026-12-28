@@ -1,6 +1,8 @@
 # Policy and Testing Examples
 
-OPA policies, Sentinel rules, and infrastructure testing patterns.
+OPA policies, Sentinel rules, and infrastructure testing patterns. The CI sample
+pins actions to a commit, because a tag can be moved, and pins tool versions.
+Update the pins deliberately, or let Dependabot or Renovate propose the updates.
 
 ## OPA (Open Policy Agent)
 
@@ -13,12 +15,17 @@ package terraform.tags
 # Extend this allowlist only after validating the exact provider plan schema.
 taggable := {"aws_instance", "aws_s3_bucket"}
 
+# `tags_all` also holds the provider's `default_tags`. Without any tag, both are null.
+tags_of(after) := after.tags_all if is_object(after.tags_all)
+else := after.tags if is_object(after.tags)
+else := {}
+
 deny contains msg if {
     resource := input.resource_changes[_]
     resource.mode == "managed"
     resource.type in taggable
     resource.change.after != null # ignore pure deletions
-    tags := object.get(resource.change.after, "tags", {})
+    tags := tags_of(resource.change.after)
     required := {"Environment", "Project", "Owner", "CostCenter"}
     missing := required - object.keys(tags)
     count(missing) > 0
@@ -59,10 +66,11 @@ deny contains msg if {
     resource := input.resource_changes[_]
     resource.type == "aws_instance"
     resource.change.after != null
-    resource.change.after.tags.Environment == "dev"
+    tags := data.terraform.tags.tags_of(resource.change.after)
+    object.get(tags, "Environment", "dev") == "dev" # no tag counts as dev
     instance_type := resource.change.after.instance_type
     not startswith(instance_type, "t3.")
-    msg := sprintf("Dev EC2 %s uses disallowed type %s", [resource.address, instance_type])
+    msg := sprintf("EC2 %s uses %s; without an Environment tag or with dev, only t3 is allowed", [resource.address, instance_type])
 }
 ```
 
@@ -94,18 +102,25 @@ from the exact provider/plan version before enabling a Sentinel gate.
 ### Restrict Instance Types
 ```hcl
 # restrict_instance_types.sentinel
-import "tfplan"
+import "tfplan/v2" as tfplan
 
 allowed_types = ["t3.micro", "t3.small", "t3.medium"]
 
+ec2_instances = filter tfplan.resource_changes as _, rc {
+  rc.type is "aws_instance" and
+    rc.mode is "managed" and
+    (rc.change.actions contains "create" or rc.change.actions contains "update")
+}
+
 main = rule {
-  all tfplan.resources.aws_instance as _, instances {
-    all instances as _, instance {
-      instance.applied.instance_type in allowed_types
-    }
+  all ec2_instances as _, instance {
+    instance.change.after.instance_type in allowed_types
   }
 }
 ```
+
+An unknown (computed) `instance_type` is absent from `change.after`; decide
+explicitly whether the rule fails or defers on it.
 
 ## Native `terraform test` (Terraform >= 1.6)
 
@@ -202,37 +217,6 @@ func TestDatabaseModule(t *testing.T) {
 }
 ```
 
-## Kitchen-Terraform (Ruby)
-
-### VPC Controls
-```ruby
-# controls/vpc.rb
-control 'vpc-exists' do
-  describe aws_vpc('vpc-12345678') do
-    it { should exist }
-    its('cidr_block') { should eq '10.0.0.0/16' }
-  end
-end
-
-control 'subnets-exist' do
-  describe aws_subnets do
-    its('subnet_ids.count') { should be >= 2 }
-  end
-end
-```
-
-### Security Group Controls
-```ruby
-# controls/security_group.rb
-control 'no-ssh-from-internet' do
-  aws_security_groups.group_ids.each do |sg_id|
-    describe aws_security_group(sg_id) do
-      it { should_not allow_in(port: 22, ipv4_range: '0.0.0.0/0') }
-    end
-  end
-end
-```
-
 ## CI/CD Integration
 
 ### GitHub Actions Workflow
@@ -240,16 +224,21 @@ end
 # .github/workflows/terraform.yml
 name: Terraform
 
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main] # the default branch
 
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: 1.17.3 # the default is `latest`
         
       - name: Terraform Format
         run: terraform fmt -check -recursive
@@ -260,21 +249,21 @@ jobs:
           terraform validate
           
       - name: Run TFLint
-        uses: terraform-linters/setup-tflint@v4
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6
         with:
-          tflint_version: latest
+          tflint_version: v0.66.0 # pin a release; `latest` drifts
       - run: tflint --init && tflint
         
       - name: Run Checkov
-        uses: bridgecrewio/checkov-action@master
+        uses: bridgecrewio/checkov-action@13f0728da4f4b0f911cd01a766dd929ba15d6604 # v12
         with:
           directory: .
           framework: terraform
           
       - name: Setup OPA
-        uses: open-policy-agent/setup-opa@v2
+        uses: open-policy-agent/setup-opa@b2b258e089860efaadaaf71bf6e3aecb4a3eeff1 # v2.4.0
         with:
-          version: v1.0.1
+          version: v1.23.3
 
       # Configure project-specific workload identity and backend credentials
       # before this planning step. Never put secrets in the plan artifact.
@@ -285,48 +274,4 @@ jobs:
           terraform show -json tfplan > tfplan.json
           opa test policies/ --verbose
           opa eval --fail-defined --data policies/ --input tfplan.json "data.terraform.guardrails.deny[_]"
-```
-
-### Validation Script
-```bash
-#!/bin/bash
-# validate.sh
-
-set -e
-
-echo "Running Terraform validation..."
-
-# Format check
-echo "  → Checking format..."
-terraform fmt -check -recursive
-
-# Initialize
-echo "  → Initializing..."
-terraform init -backend=false
-
-# Validate
-echo "  → Validating..."
-terraform validate
-
-# Security scan with Checkov
-echo "  → Running Checkov..."
-checkov -d . --framework terraform --quiet
-
-# Lint with TFLint
-echo "  → Running TFLint..."
-tflint --init
-tflint
-
-# Plan and OPA check (if policies exist)
-if [ -d "policies" ]; then
-  echo "  → Running OPA policy checks..."
-  # Requires explicitly configured backend/auth for this project.
-  terraform init -reconfigure
-  terraform plan -out=tfplan
-  terraform show -json tfplan > tfplan.json
-  opa test policies/
-  opa eval --fail-defined --data policies/ --input tfplan.json "data.terraform.guardrails.deny[_]"
-fi
-
-echo "All validation passed!"
 ```

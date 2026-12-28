@@ -12,36 +12,22 @@
 | Duplication % | Token/AST clone ratio | Duplicate Code smell, quantified |
 
 ```bash
-# Use installed project tools; uvx can download packages and is not install-free.
-# Python
-radon cc -s -a <path>      # cyclomatic
-lizard <path>              # multi-language CC + NLOC + params
-# Any language with lizard support
-uvx lizard -l <lang> --CCN 10 <path>
+# Use tools that are already installed; do not download one to measure.
+radon cc -s -a <path>                 # Python: cyclomatic
+lizard <path>                         # multi-language CC + NLOC + params
+lizard -l <lang> --CCN 10 <path>      # one language, warn above CCN 10
 ```
 
 ## Layer 2 - Git forensics: "where change actually happens"
 
-```bash
-# High-churn files (exclude lock/generated noise)
-git log --format=format: --name-only --since="1 year ago" \
-  | grep -vE '(^$|lock|generated|\.snap|\.min\.)' | sort | uniq -c | sort -nr | head -20
+Commands: `../../_shared/core/git-signals.md`. For a refactoring they show:
 
-# Bug hotspots (message-quality dependent; approximate is still useful)
-git log -i -E --grep="fix|bug|broken" --name-only --format='' \
-  | grep -v '^$' | sort | uniq -c | sort -nr | head -20
+- Files that change most, and files that bug fixes touch most: where a change pays off. Layer 3 combines churn with complexity.
+- Commits per author: ownership and bus factor.
+- Commits per month: a trend only, never an absolute value.
+- Reverts and emergency fixes: how far the safety net can be trusted.
 
-# Ownership / bus factor (squash merges distort this)
-git shortlog -sn --no-merges
-
-# Velocity trend (interpret as trend only, never absolute)
-git log --format='%ad' --date=format:'%Y-%m' | sort | uniq -c
-
-# Firefighting signal (safety-net trust diagnosis)
-git log --oneline --since="1 year ago" | grep -icE 'revert|hotfix|emergency|rollback'
-```
-
-Corrections: use `--follow` for single-file rename history; register bulk mechanical commits in `.git-blame-ignore-revs`; squash merges flatten authorship.
+Register bulk mechanical commits in `.git-blame-ignore-revs`.
 
 **+ SATD signal** (admitted debt, independent of structure and history):
 
@@ -51,19 +37,18 @@ search policy. Treat self-admitted debt as a signal, not a required refactor.
 
 ## Layer 3 - Hotspot: "what to fix first"
 
-`hotspot = complexity (L1) x change frequency (L2)` - the quantified form of the economic property and the budget's spending rank.
+`hotspot = complexity (L1) x change frequency (L2)` - the quantified form of the economic property.
 
-Use [hotspots.py](hotspots.py) from the repository root with an already-installed
-`lizard`. The helper preserves Git paths using NUL delimiters and passes each path
-as a subprocess argument. It never interpolates a filename into shell code or
-installs a measurement tool.
+`oma code hotspots` ranks the 300 code files that changed most in the last year by
+this product. It needs an already-installed `lizard` and installs nothing. In a
+subfolder, or with one as argument, it ranks that folder only.
 
 ```bash
-python3 <skill-directory>/resources/hotspots.py --repo . --limit 30
+oma code hotspots --limit 30
 ```
 
-If lizard is unavailable, report that measurement gap rather than downloading it
-as part of a scoped refactor.
+If `oma` or lizard is unavailable, report that measurement gap rather than
+downloading it as part of a scoped refactor.
 
 ## Layer 4 - Safety-net instrumentation: "where refactoring is safe NOW"
 
@@ -76,7 +61,7 @@ as part of a scoped refactor.
 | Reliability | Flakiness rate | Non-deterministic tests destroy the "failure = behavior changed" signal; fix or quarantine first |
 
 ```bash
-# Per-registry commands (see governance.md for the registry)
+# Use the project's existing runner and coverage commands; examples:
 vitest run --coverage              # TS/JS breadth
 stryker run                        # TS/JS strength
 pytest --cov=<pkg> --cov-report=term-missing
@@ -87,7 +72,3 @@ flutter test --coverage           # Dart breadth (strength gap: compensate with 
 Tier by layer: dense unit tests on the pure core, few integration/contract tests on the shell, MC/DC only for safety-critical modules.
 
 When the net is missing, LLM-assisted test generation is viable for seeding characterization suites - prefer approaches guided by coverage or mutation feedback, and review generated assertions manually (generation quality is bounded by the feedback signal).
-
-## Outcome accounting (org level)
-
-Budget effectiveness closes with DORA: deployment frequency, change lead time, change failure rate, MTTR. Investment hypothesis: structural improvement -> lead time down + change failure rate down. Review budget consumption alongside DORA trends quarterly; Layer-2 signals are proxies, DORA is the outcome.

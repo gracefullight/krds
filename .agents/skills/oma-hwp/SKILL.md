@@ -1,165 +1,50 @@
 ---
 name: oma-hwp
-description: "Convert Hangul HWP, HWPX, or HWPML documents to Markdown with kordoc. Use for text, table, and image extraction from these formats."
+description: "Read HWP, HWPX, HWPML, DOCX, XLSX, and PPTX files as Markdown with kordoc: text, tables, images. Reads only, never creates or edits these files; a PPTX that is to become a deck belongs to oma-slide."
 ---
 
-# HWP Skill - HWP / HWPX / HWPML to Markdown Conversion
+# HWP and Office files to Markdown
 
-## Scheduling
+Reads `.hwp`, `.hwpx`, `.hwpml`, `.docx`, `.xlsx` and `.pptx` with `kordoc`. The source file is never changed.
 
-### Goal
-Convert Korean HWP-family documents into readable Markdown or structured JSON while preserving document structure for LLM context, RAG, government-document review, or enterprise document processing.
+## Steps
+1. Check that the input exists and is readable, that its extension is listed under Supported Formats, and that `bun --version` answers. Look at the file size and at the real source format.
+2. Settle the output: the path or folder the user named, otherwise `{input name}.md` next to the input. Always pass it when a file is expected, because kordoc prints to stdout without a target.
+3. Convert one file, or several into a folder:
+   ```bash
+   bunx kordoc@latest "{input_path}" -o "{output_path}" --table-format gfm
+   bunx kordoc@latest "{input_pattern}" -d "{output_dir}" --table-format gfm
+   ```
+   `--format json` writes the structure as JSON. `--format chunks` writes pieces for RAG, each with the path of its headings, and every table as a piece of its own. `-p` picks pages, sections or slides. The rest is in `resources/execution-protocol.md`: passwords, OCR, and the quality flags `--dedupe-headers`, `--keep-empty-cols` and `--inline-images`.
+4. Read the result: headings, tables, lists, images, footnotes.
+5. Report the output path, the source format and every loss: missing tables, garbled text, encrypted parts, best-effort DRM extraction.
 
-### Intent signature
-- User asks to convert, parse, read, extract, or transform `.hwp`, `.hwpx`, or `.hwpml`.
-- User mentions Korean word processor files, Hangul documents, government forms, or "한글 파일".
-- User needs headings, tables, nested tables, lists, images, footnotes, or hyperlinks extracted from HWP-family files.
+## Rules
+- Every command names `@latest` or a pinned version; a bare `bunx kordoc` can reuse an old copy. A pin has to be 4.26.0 or later: an older one lacks options used here, so ask for a newer pin or use `@latest`.
+- `--table-format gfm` writes each table as a pipe table. It repeats a row-spanning value, leaves column-spanned cells empty and puts a nested table after its parent; report that. Leave the flag out only when the caller needs the merged cells kept: kordoc then writes HTML tables.
+- kordoc turns the Hancom symbols it knows into ordinary characters; an unknown one can stay as a blank box.
+- kordoc brings its own ZIP, XML, SSRF and XSS defenses. Add none around it.
+- The first run installs about 400 MB, the first OCR about 18 MB more.
 
-### When to use
-- Converting Korean HWP documents (`.hwp`, `.hwpx`, `.hwpml`) to Markdown
-- Preparing Korean government/enterprise documents for LLM context or RAG
-- Extracting structured content (tables, headings, lists, images) from HWP
-- User says "convert this HWP", "parse hwpx", "HWP to markdown", "한글 파일"
+## When it fails
+- No `bun` or `bunx`: ask the user to install Bun.
+- Format unsupported, or not what the extension says: check the magic bytes, then hand over or stop.
+- Password: for the HWP family, ask for it and retry with it in `KORDOC_PASSWORD`. kordoc opens no locked Office file: ask for an unlocked copy.
+- DRM that kordoc cannot open: report it and ask for an accessible copy.
+- Empty output, or only image links: the pages are scans, or the text is in pictures. Retry with `--ocr-mode on`. The built-in OCR knows Korean and English only; another script comes out as garbage with exit 0, so report it.
+- Anything else that is empty or garbled: `resources/troubleshooting.md`.
 
-### When NOT to use
-- PDF files -> use `oma-pdf` (OCR + Tagged PDF specialization)
-- XLSX / DOCX files -> out of scope; run `bunx kordoc` directly if needed (note: `oma-docs` is the documentation-drift skill, not a converter)
-- Generating or editing HWP documents -> out of scope (kordoc itself supports `generate` / `fill` / `seal` / `patch` / `redact` / `lint` / `validate` / `render` subcommands; run `bunx kordoc@latest <subcommand>` directly if needed)
-- Already-text files -> use Read tool directly
+## Supported Formats
+| Extension | Notes |
+|---|---|
+| `.hwp` | HWP 5.x binary, also DRM-locked (kordoc's port of the rhwp algorithm) |
+| `.hwpx` | with nested tables and merged cells |
+| `.hwpml`, or an XML `.hwp` | recognized by its signature |
+| `.docx`, `.xlsx`, `.pptx` | read only; `-p` picks slides |
 
-### Expected inputs
-- `input_path`: `.hwp`, `.hwpx`, or `.hwpml` file path
-- `output_path` or `output_dir`: optional explicit output target
-- `format`: optional output format — `markdown` (default), `json` (structured AST), or `chunks` (RAG-oriented structural chunk JSON with heading breadcrumbs and standalone table chunks)
-- `page_range`: optional page or section range
-- `kordoc_version`: optional pinned kordoc version
+## Hand over
+- `.pdf`: `../oma-pdf/SKILL.md`.
+- A `.pptx` that is to become a deck, or a deck to make or change: `oma-slide`.
+- Creating or changing a Word, Excel, PowerPoint or HWP file is not done here. For HWP, kordoc itself has `generate`, `fill`, `seal`, `patch`, `redact`, `lint`, `validate` and `render`: `bunx kordoc@latest <subcommand>`.
 
-### Expected outputs
-- Markdown output next to the input file or in the requested directory
-- Optional JSON or RAG-chunks output when requested
-- Post-processed Markdown with flattened GFM tables and stripped Private Use Area glyphs by default
-- A short report with output path, detected source format, and conversion issues
-
-### Dependencies
-- `bun` and `bunx`
-- `bunx kordoc@latest` or configured pinned kordoc version
-- `resources/flatten-tables.ts` for Markdown cleanup
-- Local filesystem access to input and output paths
-
-### Control-flow features
-- Branches by file extension, output target, format, page range, encryption/DRM state, and post-processing requirements
-- Calls external CLI tools through `bunx` and `bun run`
-- Reads local HWP-family files and writes local Markdown or JSON output
-- Routes non-HWP inputs to other skills instead of stretching this skill's scope
-
-## Structural Flow
-
-### Entry
-1. Confirm the input path exists.
-2. Confirm the extension is `.hwp`, `.hwpx`, or `.hwpml`.
-3. Resolve output path or directory and default filename.
-4. Check that `bun` is available.
-
-### Scenes
-1. **PREPARE**: Validate path, extension, size, output target, and requested format.
-2. **ACQUIRE**: Detect source format and runtime availability.
-3. **ACT**: Run `kordoc` with explicit output target and requested options.
-4. **VERIFY**: Post-process Markdown and inspect structure for headings, tables, lists, images, and footnotes.
-5. **FINALIZE**: Report output path, source format, and any conversion limitations.
-
-### Transitions
-- If the input is `.pdf`, stop and route to `oma-pdf`.
-- If the input is `.xlsx` or `.docx`, explain that this skill does not advertise those formats.
-- If `bun` is unavailable, stop and ask the user to install Bun.
-- If Markdown is produced, run `resources/flatten-tables.ts` unless the caller explicitly needs HTML tables or PUA glyphs preserved.
-- If output is empty or garbled, consult `resources/troubleshooting.md`.
-
-### Failure and recovery
-| Failure | Recovery |
-|---------|----------|
-| `bun` or `bunx` unavailable | Ask user to install Bun |
-| Unsupported or mismatched format | Check extension and magic bytes, then route or stop |
-| Encrypted or DRM-locked document | Report limitation and request an accessible copy when needed |
-| Empty Markdown output | Treat as possible scanned-image content and recommend OCR outside this skill |
-| Complex merged tables | Accept flattened Markdown or HTML fallback as best effort |
-| Stale kordoc cache | Use `bunx kordoc@latest` or configured pinned version |
-| `Cannot find module "turndown"` from `flatten-tables.ts` | Run `bun install` in this skill's `resources/` directory (its `node_modules` is gitignored and absent on fresh clones) |
-
-### Exit
-- Success: output file exists and structure is readable after post-processing.
-- Partial success: output exists with explicitly reported table, glyph, encryption, or fidelity limitations.
-- Failure: no reliable output is produced and the blocking cause is reported.
-
-## Logical Operations
-
-### Actions
-| Action | SSL primitive | Evidence |
-|--------|---------------|----------|
-| Validate file path and extension | `VALIDATE` | Input preflight in execution protocol |
-| Check runtime availability | `VALIDATE` | `bun --version` |
-| Select output target and format | `SELECT` | Output behavior and config |
-| Run converter | `CALL_TOOL` | `bunx kordoc@latest` |
-| Write output artifact | `WRITE` | Markdown or JSON output |
-| Flatten tables and strip PUA glyphs | `CALL_TOOL` | `resources/flatten-tables.ts` |
-| Inspect extraction quality | `VALIDATE` | Verification step |
-| Report result | `NOTIFY` | Final user-facing summary |
-
-### Tools and instruments
-- `kordoc`: primary HWP-family conversion CLI
-- `flatten-tables.ts`: post-processing for GFM tables and Hancom PUA cleanup
-- `bun` / `bunx`: runtime and CLI executor
-
-### Canonical command path
-```bash
-bunx kordoc@latest "{input_path}" -o "{output_path}"
-# fresh clone: run `bun install` in {skill_dir}/resources/ first (node_modules is gitignored)
-bun "{skill_dir}/resources/flatten-tables.ts" "{output_path}"
-# {skill_dir} = this skill's directory: .agents/skills/oma-hwp (project mode) or ~/.agents/skills/oma-hwp (global mode)
-```
-
-For batch conversion, use an explicit output directory:
-```bash
-bunx kordoc@latest "{input_pattern}" -d "{output_dir}"
-```
-
-### Resource scope
-| Scope | Resource target |
-|-------|-----------------|
-| `LOCAL_FS` | Input HWP-family files and generated outputs |
-| `PROCESS` | `bunx kordoc` and `bun run` subprocesses |
-| `MEMORY` | Format decisions, validation notes, and final report |
-
-### Preconditions
-- Input file exists and is readable.
-- Output location is writable or can be created.
-- `bun` is installed.
-- `kordoc` can parse the document or fail with a reportable error.
-
-### Effects and side effects
-- Creates Markdown or JSON output files.
-- May flatten merged-cell tables, trading cell fidelity for Markdown compatibility.
-- Strips Private Use Area characters by default because they render as blanks without Hancom fonts.
-- Does not intentionally modify the source HWP-family document.
-
-### Guardrails
-1. Always pass `@latest` or an explicit pinned version to avoid stale `bunx` cache.
-2. Always pass an explicit output target when the user expects a file.
-3. Do not add custom security defenses around kordoc's ZIP, XML, SSRF, or XSS defenses.
-4. Report missing tables, garbled text, empty output, encrypted segments, and best-effort DRM extraction.
-5. Keep full CLI details in `resources/execution-protocol.md` and troubleshooting branches in `resources/troubleshooting.md`.
-
-### Supported Formats
-| Format | Extension | Notes |
-|--------|-----------|-------|
-| HWP 5.x binary | `.hwp` | Full support (incl. DRM-locked via kordoc's rhwp-algorithm port) |
-| HWPX | `.hwpx` | Full support incl. nested tables, merged cells |
-| HWPML | `.hwp` (XML variant) | Auto-detected by signature |
-
-> kordoc also parses PDF / XLSX / DOCX and offers document-authoring subcommands (`generate`, `fill`, `seal`, `patch`, `redact`, `lint`, `validate`, `render`). All of those are intentionally outside this skill's scope; see "When NOT to use". Conversion-quality flags (`--dedupe-headers`, `--keep-empty-cols`, `--inline-images`) and the `chunks` format are documented in `resources/execution-protocol.md`.
-
-## References
-- Execution protocol: `resources/execution-protocol.md`
-- Troubleshooting: `resources/troubleshooting.md`
-- Configuration: read the `hwp:` section of `.agents/oma-config.yaml` first, then fall back to `config/hwp-config.yaml` for any key it does not set (`supported_formats` lives only in the skill config). User overrides belong in `.agents/oma-config.yaml`, since `oma update` overwrites the skill config.
-- Upstream: https://github.com/chrisryugj/kordoc
-- Related: `../oma-pdf/SKILL.md` (use for `.pdf` inputs)
+Settings: section `hwp:`, defaults in `config/hwp-config.yaml`, read as `../_shared/core/skill-config.md` says (`supported_formats` lives only in the skill config). Upstream: https://github.com/chrisryugj/kordoc

@@ -6,7 +6,7 @@ The release boundary is the **temporal boundary between versions of a service**;
 where new code enters production and either stabilizes or is rolled back.
 
 Covers: progressive delivery strategies, Flagger canary analysis, Argo Rollouts, OpenFeature
-feature flags, GitOps engine reconcile observability, and Kubernetes operator reconcile metrics.
+feature flags, and GitOps engine reconcile observability.
 
 Out of scope: SLI/SLO definitions and error budget math (see `slo.md`); dashboard layout
 and code (see `../observability-as-code.md`); post-incident timelines (see `../incident-forensics.md`).
@@ -36,9 +36,10 @@ Flagger automates canary promotion and rollback decisions using Prometheus, Data
 NewRelic metric queries. It integrates natively with Flux and supports any service mesh or
 ingress (Istio, Linkerd, Nginx, Contour).
 
-**Feedback loop:** Flagger samples metrics on a configurable interval (30s–60s). If the
-metric breaches the threshold for N consecutive samples (`failureThreshold`), it rolls back.
-Promotion requires all metric checks to pass for the full `iterations` count.
+**Feedback loop:** Flagger samples metrics on a configurable interval (30s–60s). When the number
+of failed checks reaches `threshold`, it rolls back; the failures need not follow each other. It
+promotes a canary that reached `maxWeight` with passing checks. `iterations` replaces the weights
+in A/B tests and blue/green deployments.
 
 ```yaml
 # Flagger Canary CR — canary analysis referencing PromQL SLI
@@ -86,19 +87,28 @@ spec:
     type: prometheus
     address: http://prometheus.monitoring:9090
   query: |
-    sum(rate(http_requests_total{
-      namespace="{{ namespace }}",
-      service="{{ target }}",
-      status=~"5.."
+    100 - sum(rate(http_server_request_duration_seconds_count{
+      k8s_namespace_name="{{ namespace }}",
+      k8s_pod_name=~"{{ target }}-[0-9a-zA-Z]+(-[0-9a-zA-Z]+)",
+      http_response_status_code!~"5.."
     }[{{ interval }}]))
     /
-    sum(rate(http_requests_total{
-      namespace="{{ namespace }}",
-      service="{{ target }}"
+    sum(rate(http_server_request_duration_seconds_count{
+      k8s_namespace_name="{{ namespace }}",
+      k8s_pod_name=~"{{ target }}-[0-9a-zA-Z]+(-[0-9a-zA-Z]+)"
     }[{{ interval }}])) * 100
 ```
 
-Cross-ref `slo.md §3` for the full SLI PromQL patterns used as the canary threshold source.
+Rules for a canary query, in Flagger and in Argo Rollouts:
+- Select the pods of the new version. The Service with the application's name points to the old one
+  (`<name>-primary`).
+- Prometheus has the labels `k8s_namespace_name` and `k8s_pod_name` only when `k8s.namespace.name` and
+  `k8s.pod.name` are listed: in Prometheus under `otlp.promote_resource_attributes`, or in the Collector's
+  `prometheus_remote_write` exporter under `resource_constant_labels.included`.
+- Count the successes. A healthy release has no 5xx series, a query for them returns nothing, and a check
+  without a result counts as failed.
+
+Cross-ref `slo.md §4` for the SLI metric and its names.
 
 ---
 
@@ -126,11 +136,17 @@ spec:
         - analysis:
             templates:
               - templateName: error-rate-check
+            args:
+              - name: canary-hash
+                valueFrom: { podTemplateHashValue: Latest }
         - setWeight: 50
         - pause: { duration: 5m }
         - analysis:
             templates:
               - templateName: error-rate-check
+            args:
+              - name: canary-hash
+                valueFrom: { podTemplateHashValue: Latest }
       canaryService: checkout-canary
       stableService: checkout-stable
 ---
@@ -139,34 +155,37 @@ kind: AnalysisTemplate
 metadata:
   name: error-rate-check
 spec:
+  args:
+    - name: canary-hash
   metrics:
     - name: error-rate
       interval: 60s
+      count: 5                            # required in a step; without it the analysis never ends
       successCondition: result[0] < 1.0   # < 1% error rate
       failureLimit: 3
       provider:
         prometheus:
           address: http://prometheus.monitoring:9090
           query: |
-            sum(rate(http_requests_total{
-              job="checkout-canary",
-              status=~"5.."
+            100 - sum(rate(http_server_request_duration_seconds_count{
+              k8s_pod_name=~"checkout-{{args.canary-hash}}-.*",
+              http_response_status_code!~"5.."
             }[5m]))
             /
-            sum(rate(http_requests_total{
-              job="checkout-canary"
+            sum(rate(http_server_request_duration_seconds_count{
+              k8s_pod_name=~"checkout-{{args.canary-hash}}-.*"
             }[5m])) * 100
 ```
 
 ---
 
-## 5. Feature Flags via OpenFeature (CNCF Incubating, 2023-11-21)
+## 5. Feature Flags via OpenFeature
 
-Source: <https://openfeature.dev> | CNCF graduation: <https://www.cncf.io/projects/openfeature/>
+Source: <https://openfeature.dev> | CNCF project page (current maturity): <https://www.cncf.io/projects/openfeature/>
 
-OpenFeature defines a vendor-agnostic SDK specification for feature flag evaluation via the
-**OFREP** (OpenFeature Remote Evaluation Protocol). The SDK core is provider-agnostic;
-teams swap providers without changing application code.
+OpenFeature defines a vendor-agnostic SDK specification for feature flag evaluation, plus
+**OFREP** (OpenFeature Remote Evaluation Protocol) for remote evaluation. The SDK core is
+provider-agnostic; teams swap providers without changing application code.
 
 **Supported providers:** LaunchDarkly, Flagsmith, GrowthBook, Unleash, ConfigCat, Harness FF.
 
@@ -186,25 +205,27 @@ application layer while Flagger controls infrastructure-level traffic weight.
 
 ## 6. Observing Feature Flag Evaluations
 
-OTel semantic conventions: `feature_flag.*` (Release Candidate as of semconv 1.43.0).
+OTel semantic conventions: the `feature_flag.evaluation` event and its `feature_flag.*`
+attributes are Release Candidate. Confirm the tier in the semconv registry before relying on
+it under `--strict`.
 
-Key span attributes emitted on each flag evaluation:
+Key attributes emitted on each flag evaluation:
 
 ```
-feature_flag.key          = "checkout-v2-enabled"
-feature_flag.variant      = "on"
-feature_flag.provider_name = "flagsmith"
+feature_flag.key            = "checkout-v2-enabled"
+feature_flag.result.variant = "on"
+feature_flag.provider.name  = "flagsmith"
 ```
 
-Example span attributes (JSON log-compatible):
+Example evaluation record (JSON log-compatible):
 
 ```json
 {
   "name": "feature_flag.evaluation",
   "attributes": {
     "feature_flag.key": "checkout-v2-enabled",
-    "feature_flag.variant": "on",
-    "feature_flag.provider_name": "flagsmith",
+    "feature_flag.result.variant": "on",
+    "feature_flag.provider.name": "flagsmith",
     "user.id": "usr_abc123",
     "tenant.id": "org_enterprise"
   }
@@ -219,11 +240,12 @@ Example span attributes (JSON log-compatible):
 | Error rate delta per variant | `flag`, `variant` | A/B regression detection |
 | Latency p99 delta per variant | `flag`, `variant` | Performance regression |
 
-Dashboards cross-ref `../observability-as-code.md` for the flag evaluation panel template.
-
 ---
 
 ## 7. GitOps Engines
+
+Treat drift as an incident, not a warning: the cluster runs a configuration that nobody reviewed, and dashboards may read
+metrics of an older one.
 
 ### 7.1 Argo CD
 
@@ -247,49 +269,29 @@ argocd_app_info{sync_status="OutOfSync"} == 1
 
 Source: <https://fluxcd.io>; Flagger ships as part of the Flux ecosystem.
 
-| Metric | Type | Description |
-|--------|------|-------------|
-| `gotk_reconcile_duration_seconds` | Histogram | Per-controller reconcile latency |
-| `gotk_reconcile_condition` | Gauge | `ready` or `stalled` per resource |
+| Metric | Source | Description |
+|--------|--------|-------------|
+| `gotk_reconcile_duration_seconds` | Flux controllers `/metrics` | Per-controller reconcile latency histogram (`kind`, `name`, `namespace`) |
+| `gotk_resource_info` | kube-state-metrics custom-resource-state config | One series per Flux resource; `ready` and `suspended` labels mirror the resource status |
 
-Stalled resource alert:
+Resource readiness is not exported by the controllers themselves; it requires the
+kube-state-metrics custom-resource-state configuration from the Flux monitoring docs
+(<https://fluxcd.io/flux/monitoring/metrics/>). Label names come from that configuration, so
+confirm them against the installed config before alerting.
+
+Not-ready resource alert:
 
 ```promql
-gotk_reconcile_condition{type="Ready",status="False"} == 1
+gotk_resource_info{ready="False"} == 1
 ```
-
-Cross-ref `../signals/metrics.md` for Prometheus scrape config snippets for both engines.
 
 ---
 
-## 8. Kubernetes Operator Reconcile Observability
-
-Every operator built on `controller-runtime` exposes `/metrics` automatically.
-
-**Built-in metrics:**
-
-| Metric | Type | Description |
-|--------|------|-------------|
-| `controller_runtime_reconcile_total` | Counter | Reconcile attempts by result |
-| `controller_runtime_reconcile_errors_total` | Counter | Failed reconcile loops |
-| `controller_runtime_reconcile_time_seconds` | Histogram | Reconcile loop duration |
-
-Monitor CRD readiness via `.status.conditions[]`:
-
-```promql
-# Alert on reconcile error spike
-rate(controller_runtime_reconcile_errors_total[5m]) > 0.1
-```
-
-Custom CRDs must emit reconcile metrics. Pattern: wrap reconcile logic in `ObservedGeneration`
-guard and expose a `status.conditions` entry per managed resource.
-
----
-
-## 9. Release Markers in Telemetry
+## 8. Release Markers in Telemetry
 
 - `service.version` (OTel Stable): set on every span, metric data point, and log record
-  via the OTel Resource at SDK initialization. Never patch per-signal.
+  via the OTel Resource at SDK initialization; CI passes it as
+  `OTEL_RESOURCE_ATTRIBUTES=service.version=${GIT_SHA}`. Never patch per-signal.
 - Emit a **deployment event** at release time:
 
 ```json
@@ -297,66 +299,44 @@ guard and expose a `status.conditions` entry per managed resource.
   "event.name": "deployment",
   "service.name": "checkout",
   "service.version": "2.4.1",
-  "deployment.environment": "production",
+  "deployment.environment.name": "production",
   "timestamp": "2026-04-21T10:00:00Z"
 }
 ```
 
 - Pipeline this event to Grafana → vertical annotation line on all timeseries dashboards.
 - **Correlation rule:** incidents within ≤30 minutes of a deployment event are flagged as
-  release suspects. Cross-ref `../incident-forensics.md §Scenario C` for the triage playbook.
+  release suspects. Cross-ref `../incident-forensics.md` (Step 5) for the triage playbook.
 
 ---
 
-## 10. Canary Analysis Metric Suite
+## 9. Canary Analysis Metric Suite
+
+Gate every canary at least on the error rate, the p99 latency, and memory.
 
 | Signal | Source | Gate |
 |--------|--------|------|
 | SLI compliance | `slo.md` PromQL | Pass/fail per iteration |
-| Error rate delta (new vs prev) | `http_requests_total` | Max +0.5% allowed |
-| Latency p99 delta | `http_request_duration_seconds_bucket` | Max +50ms allowed |
+| Error rate delta (new vs prev) | `http_server_request_duration_seconds_count` | Max +0.5% allowed |
+| Latency p99 delta | `http_server_request_duration_seconds_bucket` | Max +50ms allowed |
+| Memory saturation | `container_memory_working_set_bytes` against the limit, or the restart count | Fails the canary: a pod killed for memory may never fail a request, so the success rate alone lets it pass |
 | Crash-Free Rate delta | Cross-ref `../layers/L7-application/crash-analytics.md` | Mobile/web only |
 | Conversion / revenue delta | Product analytics | Product team domain; not in Flagger |
 
 ---
 
-## 11. Rollback and Hotfix Pipeline
+## 10. Rollback and Hotfix Pipeline
 
 | Trigger | Mechanism | Action |
 |---------|-----------|--------|
-| Metric breach (N consecutive) | Flagger / Argo Rollouts automated | Instant rollback to stable |
+| Failed checks reach the limit (Flagger `threshold`, Argo `failureLimit`) | Automated | Instant rollback to stable |
 | Manual override | `kubectl argo rollouts abort` or Flagger annotation | Operator-initiated |
 | Hotfix deploy | Standard pipeline, skip canary analysis steps if authorized | Requires audit entry |
 
 Manual override always remains possible regardless of automated analysis state.
 
-Post-mortem audit trail required for every rollback event.
-Cross-ref `../signals/audit.md` for the required audit log fields.
-
----
-
-## 12. Matrix.md Cells (release row)
-
-| Layer | Signal | Status | Detail |
-|-------|--------|--------|--------|
-| L7 × release | metrics | PASS | Canary SLI delta; error rate and latency per version |
-| L7 × release | logs | PASS | Deployment events with `service.version` |
-| L7 × release | traces | PASS | `service.version` tagging on every span |
-| L7 × release | profiles | PARTIAL | Regression comparison v(new) vs v(prev); tooling-dependent |
-| L7 × release | cost | PARTIAL | Cost delta per variant requires OpenCost label propagation |
-| mesh × release | metrics | PARTIAL | Canary routing rules observable via Envoy stats if mesh present |
-
----
-
-## 13. Anti-Patterns (candidates for `../anti-patterns.md §Section E Release & Deployment`)
-
-| Anti-pattern | Problem | Fix |
-|-------------|---------|-----|
-| No release markers in telemetry | Cannot correlate deploys to incidents | Set `service.version` on OTel Resource; emit deployment event |
-| Canary analysis without SLI metric | Promotion is blind; regressions ship silently | Add MetricTemplate/AnalysisTemplate referencing PromQL SLI |
-| Feature flag evaluation not observed | Variant effect invisible; A/B regression undetected | Emit `feature_flag.*` span attributes on every evaluation |
-| GitOps drift unalerted | Ghost state; cluster diverges from git manifest silently | Alert on `argocd_app_info{sync_status="OutOfSync"}` or `gotk_reconcile_condition{status="False"}` |
-| Rollback without post-mortem audit trail | No learning loop; same failure repeats | Record rollback event in audit log; cross-ref `../signals/audit.md` |
+Write an audit event for every rollback: `action: rollback`, the `service.version` before and after, the outcome, the
+`trace_id`, and the alert that triggered it. Cross-ref `../signals/audit.md` §4 for the other fields.
 
 ---
 
@@ -365,8 +345,8 @@ Cross-ref `../signals/audit.md` for the required audit log fields.
 - Flagger: <https://flagger.app>
 - Argo Rollouts: <https://argoproj.github.io/rollouts>
 - OpenFeature: <https://openfeature.dev>
-- CNCF OpenFeature incubating announcement: <https://cncf.io/blog/2023/12/>
+- OpenFeature CNCF project page: <https://www.cncf.io/projects/openfeature/>
 - Flux (includes Flagger): <https://fluxcd.io>
+- Flux monitoring metrics: <https://fluxcd.io/flux/monitoring/metrics/>
 - Argo CD: <https://argo-cd.readthedocs.io>
 - OTel feature_flag semconv: <https://opentelemetry.io/docs/specs/semconv/feature-flags/>
-- controller-runtime metrics: <https://book.kubebuilder.io/reference/metrics>

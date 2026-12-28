@@ -19,7 +19,7 @@ review status; Interface Design owns the detailed design-review method.
 
 ## Frontend handoff
 
-Pass the affected routes/screens/components and diff, the intended users and
+Send the independent review to `design-reviewer`. Pass the affected routes/screens/components and diff, the intended users and
 workflow, existing `DESIGN.md` and design context, incumbent stack and tokens,
 brand/CJK/accessibility constraints, and the relevant table/grid requirements.
 Include observed desktop and narrow-viewport states or screenshots when available,
@@ -32,16 +32,13 @@ to clear this advisory review.
 
 ## Design review
 
-1. `oma-design` resolves Interface Design using
-   [external-design-skills.md](external-design-skills.md). Load its core skill,
-   the selected `design-review` instructions, and required support files from
-   the same resolved upstream revision. Do not assume plugin slash commands are
-   registered merely because the skill instructions were loaded.
+1. `oma-design` loads Interface Design and its `design-review` instructions as
+   [external-design-skills.md](external-design-skills.md) says.
 2. Review only the affected interface against the project's visual contract.
    Apply the upstream method for hierarchy, density, typography, spacing,
    contrast, component consistency, and interaction/state completeness. For a
    data-heavy surface, include [data-grid.md](data-grid.md).
-3. Return findings with an inspected route/component/state, evidence, impact,
+3. For copy in scope, apply [the copy review step](execution-protocol.md#page-level-copy-review) before reporting. Return findings with an inspected route/component/state, evidence, impact,
    and a recommendation. Keep this pass read-only. Hand accepted findings back
    to `oma-frontend`; fixes use the task's existing implementation authorization.
 4. Record one status: `completed` with findings and observed evidence,
@@ -52,8 +49,3 @@ to clear this advisory review.
 
 Required functional, responsive, accessibility, and task-specific acceptance
 checks retain their existing requirements regardless of this advisory status.
-
-## Source
-
-- [Interface Design](https://github.com/Dammyjay93/interface-design): core skill
-  and the upstream `.claude/commands/design-review.md` review instructions.

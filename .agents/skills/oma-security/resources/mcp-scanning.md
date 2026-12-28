@@ -56,7 +56,7 @@ Launch under a minimal explicit environment, filesystem/process sandbox, bounded
 CLI auth options such as `--bearer-token`, `--header`, or `--stdio-env` can expose secrets in argv; use a verified secret-safe adapter or leave that operation pending.
 Do not invent unsupported auth environment variables to work around that boundary.
 
-## Canonical command path
+## Commands
 
 Global options precede the subcommand. The runner records stdout/stderr, timestamps, and native exit for every attempt.
 Use `--raw` and capture stdout for transport/static modes: the inspected CLI parses global `--output` but does not write it in those branches.
@@ -119,4 +119,4 @@ Package-scan commands can download artifacts or build/run Docker; they are separ
 - Resume/retry only against the recorded identity and scope; preserve previous attempts and do not substitute another server/backend.
 
 Use [ci.md](ci.md) for policy gates and the common contract for candidate statuses.
-Native maliciousness/is-safe labels remain engine claims until a fresh verifier checks reachability, permissions, counterevidence, and observed proof.
+Native maliciousness/is-safe labels remain engine claims until a fresh verifier checks reachability, permissions, counterevidence, and any observed behavior.
