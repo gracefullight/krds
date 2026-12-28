@@ -1,32 +1,9 @@
 {
   "mcpServers": {
-    "serena": {
-      "env": {
-        "SERENA_LOG_LEVEL": "info"
-      },
-      "available_tools": [
-        "list_dir",
-        "find_file",
-        "search_for_pattern",
-        "get_symbols_overview",
-        "find_symbol",
-        "find_referencing_symbols",
-        "find_implementations",
-        "find_declaration",
-        "get_diagnostics_for_file",
-        "replace_symbol_body",
-        "insert_after_symbol",
-        "insert_before_symbol",
-        "rename_symbol",
-        "safe_delete_symbol",
-        "replace_in_files",
-        "initial_instructions"
-      ],
-      "command": "oma",
+    "oma-code": {
+      "command": "oma-code",
       "args": [
-        "bridge",
-        "--context",
-        "oma"
+        "mcp"
       ]
     }
   },

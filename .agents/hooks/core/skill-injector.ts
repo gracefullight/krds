@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 /**
  * oh-my-agent — Skill Injector Hook (UserPromptSubmit)
  *
@@ -12,48 +11,39 @@
  * persistent workflow is active (those modes own the session context).
  */
 
+import { type Dirent, existsSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { isWorkflowFolder } from "./fs-utils.ts";
 import {
-  type Dirent,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { agyConversationId, readAgyPrompt } from "./agy-input.ts";
-import { toPosixPath } from "./fs-utils.ts";
-import { makePromptOutput } from "./hook-output.ts";
-import { isRelayedAgentMessage, normalizePromptInput } from "./prompt-input.ts";
+  collectLangEntries,
+  escapeRegex,
+  startsWithSlashCommand,
+  stripCodeBlocks,
+} from "./keyword-detector.ts";
+import { omaHome } from "./oma-home.ts";
+import { isRelayedAgentMessage } from "./prompt-input.ts";
+import { claimForSession } from "./session-once.ts";
 import {
   explicitSkillMentions,
   knownSkillNames,
   recordSkillRoutes,
 } from "./skill-route.ts";
-// triggers.json is imported statically: bundler inlines it into the oma binary;
-// standalone bun runs resolve the sibling file (pi / direct run).
 import embeddedTriggers from "./triggers.json" with { type: "json" };
 import type { HandlerCtx, HandlerResult, HookInput } from "./types.ts";
-import { detectVendorFromInput, getProjectDir } from "./vendor-detect.ts";
 
 const MAX_SKILLS = 3;
-const SESSION_TTL_MS = 60 * 60 * 1000;
-
-// ── Vendor Detection ──────────────────────────────────────────
-
-function getSessionId(input: Record<string, unknown>): string {
-  return (
-    (input.sessionId as string) ||
-    (input.session_id as string) ||
-    agyConversationId(input) ||
-    "unknown"
-  );
-}
 
 // ── Config Loading ────────────────────────────────────────────
 
 interface SkillsTriggerConfig {
-  skills?: Record<string, { keywords: Record<string, string[]> }>;
+  skills?: Record<
+    string,
+    {
+      keywords: Record<string, string[]>;
+      /** Phrases in which a trigger of the skill means something else. */
+      exceptIn?: string[];
+    }
+  >;
 }
 
 /**
@@ -64,23 +54,22 @@ const TRIGGERS = embeddedTriggers as unknown as SkillsTriggerConfig;
 
 // ── Pattern Building ──────────────────────────────────────────
 
-export function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 /**
  * Boundaries depend only on the trigger itself (same rule as
  * keyword-detector): ASCII triggers need word boundaries, triggers containing
- * non-ASCII text match as substrings. The configured response language must
- * not strip boundaries — `language: ko` used to make "work" match "network".
+ * non-ASCII text match as substrings, but not in the middle of an ASCII word
+ * ("api 만들어줘"). The configured response language must not strip
+ * boundaries — `language: ko` used to make "work" match "network".
  */
 export function buildTriggerPatterns(triggers: string[]): RegExp[] {
   return triggers.map((kw) => {
     const escaped = escapeRegex(kw).replace(/\s+/g, "\\s+");
-    if (/[^\p{ASCII}]/u.test(kw)) {
-      return new RegExp(escaped, "i");
-    }
-    return new RegExp(`\\b${escaped}\\b`, "i");
+    // No word boundary stands before or after a sign: ".deepsec" follows a
+    // space, and "TypeError:" ends in one.
+    const left = /^\w/.test(kw) ? "\\b" : "";
+    const ascii = !/[^\p{ASCII}]/u.test(kw);
+    const right = ascii && /\w$/.test(kw) ? "\\b" : "";
+    return new RegExp(`${left}${escaped}${right}`, "i");
   });
 }
 
@@ -92,8 +81,16 @@ export interface SkillEntry {
   relPath: string;
 }
 
-export function discoverSkills(projectDir: string): SkillEntry[] {
-  const skillsDir = join(projectDir, ".agents", "skills");
+function defaultGlobalRoot(): string | null {
+  try {
+    return omaHome();
+  } catch {
+    return null;
+  }
+}
+
+function skillsUnder(root: string, project: boolean): SkillEntry[] {
+  const skillsDir = join(root, ".agents", "skills");
   if (!existsSync(skillsDir)) return [];
 
   const out: SkillEntry[] = [];
@@ -108,17 +105,43 @@ export function discoverSkills(projectDir: string): SkillEntry[] {
   }
 
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory() && !entry.isSymbolicLink?.()) continue;
     if (entry.name.startsWith("_")) continue;
 
     const skillPath = join(skillsDir, entry.name, "SKILL.md");
-    if (!existsSync(skillPath)) continue;
+    if (!existsSync(skillPath) || isWorkflowFolder(skillsDir, entry.name))
+      continue;
 
     out.push({
       name: entry.name,
       absolutePath: skillPath,
-      relPath: join(".agents", "skills", entry.name, "SKILL.md"),
+      // A global install's skills live outside the project, so the model is
+      // pointed at the absolute path instead of a project-relative one.
+      relPath: project
+        ? join(".agents", "skills", entry.name, "SKILL.md")
+        : skillPath,
     });
+  }
+  return out;
+}
+
+/**
+ * Skills under the project's `.agents/skills/`, plus — for a global install
+ * (`oma install --global`) — `<OMA_HOME>/.agents/skills/`. A project skill
+ * shadows a global one of the same name.
+ */
+export function discoverSkills(
+  projectDir: string,
+  globalRoot: string | null = defaultGlobalRoot(),
+): SkillEntry[] {
+  const out = skillsUnder(projectDir, true);
+  if (!globalRoot || resolve(globalRoot) === resolve(projectDir)) return out;
+  const seen = new Set(out.map((skill) => skill.name));
+  for (const skill of skillsUnder(globalRoot, false)) {
+    if (!seen.has(skill.name)) {
+      seen.add(skill.name);
+      out.push(skill);
+    }
   }
   return out;
 }
@@ -135,11 +158,12 @@ export interface SkillMatch {
 interface CompiledSkillTriggers {
   triggers: string[];
   patterns: RegExp[];
+  exceptIn: RegExp[];
 }
 
 // Compiled per config object and skill name. The embedded config is a single
 // shared object, so every prompt after the first reuses the compiled regexes
-// (none use the `g` flag, so test() is stateless).
+// (matchAll works on a copy, so the `g` flag keeps no state in them).
 const compiledSkillCache = new WeakMap<
   SkillsTriggerConfig,
   Map<string, CompiledSkillTriggers | null>
@@ -159,32 +183,72 @@ function compiledTriggersFor(
   const jsonEntry = config.skills?.[skillName];
   let compiled: CompiledSkillTriggers | null = null;
   if (jsonEntry) {
-    // All languages merged, never gated by config language: users prompt in
-    // whichever language they think in (`language` controls the RESPONSE
-    // language). A keyword written in language X can only match a prompt
-    // containing X-script text, so merging cannot fire on unrelated prompts.
-    const jsonTriggers = [
-      ...(jsonEntry.keywords["*"] ?? []),
-      ...(jsonEntry.keywords.en ?? []),
-      ...Object.entries(jsonEntry.keywords)
-        .filter(([key]) => key !== "*" && key !== "en")
-        .flatMap(([, entries]) => entries),
-    ];
-
-    const seen = new Set<string>();
-    const triggers: string[] = [];
-    for (const t of jsonTriggers) {
-      const key = t.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      triggers.push(t);
-    }
+    const triggers = collectLangEntries(jsonEntry.keywords);
     if (triggers.length > 0) {
-      compiled = { triggers, patterns: buildTriggerPatterns(triggers) };
+      const everywhere = (phrases: string[]) =>
+        buildTriggerPatterns(phrases).map(
+          (pattern) => new RegExp(pattern, "gi"),
+        );
+      compiled = {
+        triggers,
+        patterns: everywhere(triggers),
+        exceptIn: everywhere(jsonEntry.exceptIn ?? []),
+      };
     }
   }
   perConfig.set(skillName, compiled);
   return compiled;
+}
+
+interface TriggerPlace {
+  skill: SkillEntry;
+  trigger: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * The places of all triggers in the prompt, without those inside a longer one:
+ * "커밋 전에 린트" asks oma-dev-workflow, not the "커밋" of oma-scm. A trigger
+ * that overlaps a phrase with another meaning does not count: "도커 이미지
+ * 만들어" asks for no picture.
+ */
+function triggerPlaces(
+  prompt: string,
+  skills: SkillEntry[],
+  config: SkillsTriggerConfig,
+): TriggerPlace[] {
+  const places: TriggerPlace[] = [];
+  for (const skill of skills) {
+    const compiled = compiledTriggersFor(config, skill.name);
+    if (!compiled) continue;
+    const excepted = compiled.exceptIn.flatMap((pattern) =>
+      [...prompt.matchAll(pattern)].map((match) => ({
+        start: match.index,
+        end: match.index + match[0].length,
+      })),
+    );
+    compiled.patterns.forEach((pattern, i) => {
+      const trigger = compiled.triggers[i] ?? "";
+      for (const match of prompt.matchAll(pattern)) {
+        const start = match.index;
+        const end = start + match[0].length;
+        if (excepted.some((other) => start < other.end && end > other.start))
+          continue;
+        places.push({ skill, trigger, start, end });
+      }
+    });
+  }
+
+  places.sort((a, b) => a.start - b.start || b.end - a.end);
+  let outer = { start: -1, end: -1 };
+  return places.filter((place) => {
+    const inside =
+      place.end <= outer.end &&
+      (place.start > outer.start || place.end < outer.end);
+    if (!inside) outer = place;
+    return !inside;
+  });
 }
 
 export function matchSkills(
@@ -192,107 +256,31 @@ export function matchSkills(
   skills: SkillEntry[],
   config: SkillsTriggerConfig,
 ): SkillMatch[] {
-  const matches: SkillMatch[] = [];
-
-  for (const skill of skills) {
-    const compiled = compiledTriggersFor(config, skill.name);
-    if (!compiled) continue;
-
-    const { triggers: allTriggers, patterns } = compiled;
-    const matched: string[] = [];
-    let score = 0;
-
-    for (let i = 0; i < patterns.length; i++) {
-      const pattern = patterns[i];
-      const trigger = allTriggers[i];
-      if (pattern && trigger && pattern.test(prompt)) {
-        matched.push(trigger);
-        score += 10;
-      }
-    }
-
-    if (score > 0) {
-      matches.push({
-        name: skill.name,
-        relPath: skill.relPath,
-        score,
-        matchedTriggers: matched,
-      });
-    }
-  }
-
-  matches.sort((a, b) =>
-    b.score !== a.score ? b.score - a.score : a.name.localeCompare(b.name),
-  );
-  return matches.slice(0, MAX_SKILLS);
-}
-
-// ── Session Dedup State ───────────────────────────────────────
-
-interface SessionState {
-  sessions: Record<string, { injected: string[]; timestamp: number }>;
-}
-
-function getStatePath(projectDir: string): string {
-  return join(projectDir, ".agents", "state", "skill-sessions.json");
-}
-
-function readState(projectDir: string): SessionState {
-  const p = getStatePath(projectDir);
-  if (!existsSync(p)) return { sessions: {} };
-  try {
-    const parsed = JSON.parse(readFileSync(p, "utf-8"));
-    if (parsed && typeof parsed === "object" && parsed.sessions) {
-      return parsed as SessionState;
-    }
-  } catch {
-    // corrupted — reset
-  }
-  return { sessions: {} };
-}
-
-function writeState(projectDir: string, state: SessionState): void {
-  const p = getStatePath(projectDir);
-  try {
-    mkdirSync(dirname(p), { recursive: true });
-    writeFileSync(p, JSON.stringify(state, null, 2));
-  } catch {
-    // dedup failing open is acceptable
-  }
-}
-
-export function filterFreshMatches(
-  matches: SkillMatch[],
-  projectDir: string,
-  sessionId: string,
-  now: number = Date.now(),
-): { fresh: SkillMatch[]; nextState: SessionState } {
-  const state = readState(projectDir);
-
-  for (const [id, sess] of Object.entries(state.sessions)) {
-    if (now - sess.timestamp > SESSION_TTL_MS) {
-      delete state.sessions[id];
-    }
-  }
-
-  const current = state.sessions[sessionId];
-  const alreadyInjected = new Set(
-    current && now - current.timestamp <= SESSION_TTL_MS
-      ? current.injected
-      : [],
-  );
-
-  const fresh = matches.filter((m) => !alreadyInjected.has(m.relPath));
-
-  if (fresh.length > 0) {
-    const existing = state.sessions[sessionId]?.injected ?? [];
-    state.sessions[sessionId] = {
-      injected: [...new Set([...existing, ...fresh.map((m) => m.relPath)])],
-      timestamp: now,
+  const matches = new Map<string, SkillMatch>();
+  for (const { skill, trigger } of triggerPlaces(prompt, skills, config)) {
+    const { name, relPath } = skill;
+    const match = matches.get(name) ?? {
+      name,
+      relPath,
+      score: 0,
+      matchedTriggers: [],
     };
+    matches.set(name, match);
+    if (match.matchedTriggers.includes(trigger)) continue;
+    match.score += 10;
+    match.matchedTriggers.push(trigger);
   }
 
-  return { fresh, nextState: state };
+  const longest = (match: SkillMatch) =>
+    Math.max(...match.matchedTriggers.map((trigger) => trigger.length));
+  return [...matches.values()]
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        longest(b) - longest(a) ||
+        a.name.localeCompare(b.name),
+    )
+    .slice(0, MAX_SKILLS);
 }
 
 // ── Workflow Guard ────────────────────────────────────────────
@@ -305,117 +293,10 @@ export function isPersistentWorkflowActive(
   if (!existsSync(stateDir)) return false;
   try {
     const files = readdirSync(stateDir);
-    return files.some(
-      (f) =>
-        f.endsWith(`-state-${sessionId}.json`) && f !== "skill-sessions.json",
-    );
+    return files.some((f) => f.endsWith(`-state-${sessionId}.json`));
   } catch {
     return false;
   }
-}
-
-// ── Prompt Sanitation ─────────────────────────────────────────
-
-export function startsWithSlashCommand(prompt: string): boolean {
-  return /^\/[a-zA-Z][\w-]*/.test(prompt.trim());
-}
-
-// Match an explicit `/<name>` token at the very start of the prompt
-// or after whitespace. Stays conservative to avoid path/URL false positives.
-export function parseExplicitSlash(prompt: string): string | null {
-  const m = /(?:^|\s)\/([a-z][a-z0-9_-]{0,40})\b/i.exec(prompt);
-  return m?.[1] ?? null;
-}
-
-// ── Claude Slash Skill Resolution ─────────────────────────────
-// Claude Code deprecated `.claude/commands/` and now uses `.claude/skills/`
-// for slash-invocable workflows. To express "user-only invocation" (slash
-// command typed by the user but NOT auto-callable by the model), the
-// Claude Code idiom is `disable-model-invocation: true` in SKILL.md
-// frontmatter. Such skills are absent from the available-skills list,
-// so when the user types /<name> the model has no native signal that it
-// exists. This resolver bridges that gap. Other vendors use different
-// command/skill mechanisms; this is intentionally Claude-specific.
-
-export interface ClaudeSlashSkillEntry {
-  name: string;
-  skillRelPath: string;
-  body: string;
-}
-
-export function parseSkillFrontmatter(content: string): {
-  frontmatter: Record<string, string | boolean>;
-  body: string;
-} {
-  const m = /^---\s*\r?\n([\s\S]*?)\r?\n---\s*\r?\n?([\s\S]*)$/.exec(content);
-  if (!m) return { frontmatter: {}, body: content };
-  const fm: Record<string, string | boolean> = {};
-  const block = m[1] ?? "";
-  for (const line of block.split(/\r?\n/)) {
-    const kv = /^([a-z][\w-]*)\s*:\s*(.*)$/i.exec(line);
-    if (!kv) continue;
-    const key = kv[1];
-    const rawValue = (kv[2] ?? "").trim();
-    if (!key) continue;
-    if (rawValue === "true") fm[key] = true;
-    else if (rawValue === "false") fm[key] = false;
-    else fm[key] = rawValue.replace(/^['"]|['"]$/g, "");
-  }
-  return { frontmatter: fm, body: m[2] ?? "" };
-}
-
-export function findClaudeSlashSkill(
-  name: string,
-  projectDir: string,
-): ClaudeSlashSkillEntry | null {
-  const candidates = [
-    join(projectDir, ".claude", "skills", name, "SKILL.md"),
-    join(projectDir, ".agents", "skills", name, "SKILL.md"),
-  ];
-
-  for (const skillPath of candidates) {
-    if (!existsSync(skillPath)) continue;
-    let content: string;
-    try {
-      content = readFileSync(skillPath, "utf-8");
-    } catch {
-      continue;
-    }
-    const { frontmatter, body } = parseSkillFrontmatter(content);
-    if (frontmatter["disable-model-invocation"] !== true) continue;
-    const posixPath = toPosixPath(skillPath);
-    const posixRoot = toPosixPath(projectDir);
-    return {
-      name,
-      skillRelPath: posixPath.startsWith(`${posixRoot}/`)
-        ? posixPath.slice(posixRoot.length + 1)
-        : posixPath,
-      body: body.trim(),
-    };
-  }
-  return null;
-}
-
-export function formatClaudeSlashSkillContext(
-  entry: ClaudeSlashSkillEntry,
-): string {
-  return [
-    `[OMA SLASH SKILL INVOKED: ${entry.name}]`,
-    `The user explicitly invoked /${entry.name}. Follow the skill content below.`,
-    `Source: ${entry.skillRelPath}`,
-    "Read referenced workflow / resource files as needed.",
-    "",
-    entry.body,
-  ].join("\n");
-}
-
-export function stripCodeBlocks(text: string): string {
-  return text
-    .replace(/(`{3,})[^\n]*\n[\s\S]*?\1/g, "")
-    .replace(/(`{3,})[^\n]*\n[\s\S]*/g, "")
-    .replace(/`{3,}[^`]*`{3,}/g, "")
-    .replace(/`[^`\n]+`/g, "")
-    .replace(/"[^"\n]*"/g, "");
 }
 
 // ── Context Formatting ────────────────────────────────────────
@@ -468,28 +349,13 @@ export async function run(
       knownSkillNames(projectDir),
     );
     await recordSkillRoutes(
-      { projectDir, vendor, vendorSid: sessionId },
+      { projectDir, vendor: ctx.host ?? vendor, vendorSid: sessionId },
       explicit.map((skill) => ({
         skill,
         source: "user-explicit" as const,
         stage: "loaded" as const,
       })),
     );
-  }
-
-  // Claude-specific: slash-skill resolution must run BEFORE the slash early-exit
-  // and persistent-workflow guard (same order as the original standalone path).
-  if (vendor === "claude") {
-    const slashName = parseExplicitSlash(prompt);
-    if (slashName) {
-      const slashSkill = findClaudeSlashSkill(slashName, projectDir);
-      if (slashSkill) {
-        return {
-          type: "context",
-          additionalContext: formatClaudeSlashSkillContext(slashSkill),
-        };
-      }
-    }
   }
 
   if (startsWithSlashCommand(prompt)) return null;
@@ -501,18 +367,18 @@ export async function run(
   const matches = matchSkills(cleaned, skills, TRIGGERS);
   if (matches.length === 0) return null;
 
-  const { fresh, nextState } = filterFreshMatches(
-    matches,
+  const claimed = claimForSession(
     projectDir,
     sessionId,
+    matches.map((match) => match.relPath),
   );
+  const fresh = matches.filter((match) => claimed.includes(match.relPath));
   if (fresh.length === 0) return null;
 
-  writeState(projectDir, nextState);
   // Routing telemetry: why each skill was suggested (matched trigger
   // keywords only — never the prompt text).
   await recordSkillRoutes(
-    { projectDir, vendor, vendorSid: sessionId },
+    { projectDir, vendor: ctx.host ?? vendor, vendorSid: sessionId },
     fresh.map((match) => ({
       skill: match.name,
       source: "hook-trigger" as const,
@@ -523,45 +389,3 @@ export async function run(
   );
   return { type: "context", additionalContext: formatContext(fresh) };
 }
-
-// ── Standalone entry (pi subprocess / direct bun invocation) ──
-
-async function main() {
-  const raw = readFileSync(0, "utf-8");
-  let input: Record<string, unknown>;
-  try {
-    input = JSON.parse(raw);
-  } catch {
-    process.exit(0);
-  }
-
-  const vendor = detectVendorFromInput(input, "prompt", import.meta.filename);
-  const projectDir = getProjectDir(vendor, input);
-  const sessionId = getSessionId(input);
-  let prompt = normalizePromptInput(input.prompt);
-
-  // agy's PreInvocation stdin carries no `prompt`; recover it from the
-  // transcript, and only act on the first invocation of a turn.
-  if (vendor === "antigravity" && !prompt) {
-    const invocationNum = input.invocationNum;
-    if (typeof invocationNum === "number" && invocationNum > 1) process.exit(0);
-    prompt = readAgyPrompt(input.transcriptPath, input.lastUserInput);
-  }
-
-  // Build canonical inputs and delegate to run() — single logic source.
-  const hookInput: HookInput = { kind: "prompt", prompt, cwd: projectDir };
-  const ctx: HandlerCtx = { vendor, cwd: projectDir, sid: sessionId };
-
-  const result = await run(hookInput, ctx);
-  if (result && result.type === "context") {
-    process.stdout.write(makePromptOutput(vendor, result.additionalContext));
-  }
-  process.exit(0);
-}
-
-if (import.meta.main) {
-  main().catch(() => process.exit(0));
-}
-
-// Avoid unused-import lint for basename when testing subsets of this module.
-void basename;

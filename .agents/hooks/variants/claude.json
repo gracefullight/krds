@@ -46,17 +46,17 @@
         "timeout": 2
       },
       {
+        "hook": "role-guard.ts",
+        "matcher": "Edit|Write|NotebookEdit",
+        "timeout": 2
+      },
+      {
         "hook": "test-filter.ts",
         "matcher": "Bash",
         "timeout": 5
       }
     ],
     "PostToolUse": [
-      {
-        "hook": "refactor-guard.ts",
-        "matcher": "Edit|Write|NotebookEdit",
-        "timeout": 5
-      },
       {
         "hook": "skill-route.ts",
         "matcher": "Skill|Read",
@@ -80,12 +80,10 @@
   "extra": {
     "permissions": {
       "allow": [
-        "Bash(bun run:*)",
-        "Bash(bunx tsx:*)",
         "Bash(git add:*)",
         "Bash(ls *)",
         "Bash(oma *)",
-        "mcp__serena__*"
+        "mcp__oma-code__*"
       ]
     }
   }

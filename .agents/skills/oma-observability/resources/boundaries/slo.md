@@ -5,7 +5,7 @@
 SLO (Service Level Objective) is the contractual reliability target bounding acceptable error rates
 and response times. Covers: SLI definition, SLO math, error budget, burn-rate alerts, tool options.
 
-Out of scope: dashboard config (`observability-as-code.md`); progressive delivery gates (`release.md`);
+Out of scope: dashboard config (`../observability-as-code.md`); progressive delivery gates (`release.md`);
 pipeline SLOs (`../meta-observability.md §Section F`).
 
 ---
@@ -31,25 +31,38 @@ Rule: SLA target < SLO target. Never set SLA = SLO (no operations buffer).
 | RED | Request-serving | Rate, Errors, Duration |
 | USE | Resources | Utilization, Saturation, Errors |
 
-Cross-ref `../signals/metrics.md §SLI` for PromQL sketches per method.
+Take the SLI from metrics at L7 or at the mesh proxy. Logs can stand in for a service without metrics, TCP connection
+success only while nothing at L7 is instrumented. IP flows, profiles, and cost feed no error budget. When the SLO is part
+of a contract, keep each breach as an audit record (`../signals/audit.md`).
+
+SLI PromQL for availability and latency is in §4.
 
 ---
 
 ## 4. SLO Math
 
+The queries here read the histogram that OTel HTTP instrumentation emits, `http.server.request.duration`. In
+Prometheus it is `http_server_request_duration_seconds_{count,sum,bucket}`, and `service.name` is the label `job`
+(`<service.namespace>/<service.name>` when a namespace is set). A service with a Prometheus client library has its
+own names; read them from its `/metrics` before you write a rule.
+
 Availability SLI (28-day rolling window):
 
 ```promql
-sum(rate(http_requests_total{status=~"2..|3.."}[28d]))
-  / sum(rate(http_requests_total[28d]))
+sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"2..|3.."}[28d]))
+  / sum(rate(http_server_request_duration_seconds_count[28d]))
 ```
 
-Latency SLI (fraction of requests under 300ms):
+Latency SLI (fraction of requests under 250ms; `le` must be an existing bucket, and the HTTP instrumentation has 0.25 and 0.5):
 
 ```promql
-sum(rate(http_request_duration_seconds_bucket{le="0.3"}[28d]))
-  / sum(rate(http_request_duration_seconds_count[28d]))
+sum(rate(http_server_request_duration_seconds_bucket{le="0.25"}[28d]))
+  / sum(rate(http_server_request_duration_seconds_count[28d]))
 ```
+
+The store must hold more than 28 days. Prometheus keeps 15 by default: set `--storage.tsdb.retention.time=30d`, or
+query the long-term store (Mimir, Thanos). With a shorter history the result covers only the days that are left, and
+nothing warns about it.
 
 ---
 
@@ -80,12 +93,12 @@ spec:
           metricSource:
             type: Prometheus
             spec:
-              query: sum(increase(http_requests_total{service="checkout",status=~"2..|3.."}[28d]))
+              query: sum(increase(http_server_request_duration_seconds_count{job="checkout",http_response_status_code=~"2..|3.."}[28d]))
         total:
           metricSource:
             type: Prometheus
             spec:
-              query: sum(increase(http_requests_total{service="checkout"}[28d]))
+              query: sum(increase(http_server_request_duration_seconds_count{job="checkout"}[28d]))
 ```
 
 The v1 structure follows <https://openslo.com/specification/>.
@@ -96,18 +109,18 @@ require a verified adapter/conversion if OpenSLO is the input.
 
 ---
 
-## 6. Tool Options (as of 2026-Q2)
+## 6. Tool Options
 
-| Tool | Type | CNCF | Output |
-|------|------|------|--------|
-| Sloth | OSS CLI + k8s operator | No | PrometheusRule CRDs |
-| Pyrra | OSS CLI + k8s operator | No | PrometheusRule CRDs |
-| Grafana SLO | Grafana Cloud product | No | Cloud-native alerts |
-| Nobl9 | Commercial SaaS | No | Multi-backend |
-| Google Cloud Service Monitoring | GCP-native | No | GCP alerts |
+| Tool | Type | Output |
+|------|------|--------|
+| Sloth | OSS CLI + k8s operator | PrometheusRule CRDs |
+| Pyrra | OSS CLI + k8s operator | PrometheusRule CRDs |
+| Grafana SLO | Grafana Cloud product | Cloud-native alerts |
+| Nobl9 | Commercial SaaS | Multi-backend |
+| Google Cloud Service Monitoring | GCP-native | GCP alerts |
 
-Cross-ref `../vendor-categories.md §OSS Full-Stack`. Sloth and Pyrra are the recommended OSS path
-for Kubernetes-native GitOps deployments.
+Sloth and Pyrra are the recommended OSS path for Kubernetes-native GitOps deployments. Confirm
+current project status at use time; see `../vendor-categories.md` for the OSS full-stack category.
 
 ---
 
@@ -125,7 +138,11 @@ Source: <https://sre.google/workbook/alerting-on-slos/>
 | Tier | Budget consumed | Long window | Short window | Multiplier | Action |
 |------|----------------|------------|-------------|-----------|--------|
 | Fast burn | About 2.14% of 28d in 1h | 1h | 5m | 14.4× | Page immediately |
-| Slow burn | About 5.36% of 28d in 6h | 6h | 30m | 6× | Create ticket |
+| Medium burn | About 5.36% of 28d in 6h | 6h | 30m | 6× | Page |
+| Slow burn | About 10.7% of 28d in 3d | 3d | 6h | 1× | Create ticket |
+
+All three are needed. At 99.9%, a steady 0.5% of failed requests spends the budget in under six days and only the
+slow tier notices it.
 
 **Window arithmetic:** a 28-day window is 672h. The classic 30-day
 thresholds 14.4× and 6× consume about 2.14% in 1h and 5.36% in 6h
@@ -133,37 +150,26 @@ when used unchanged for 28d. For exactly 2% and 5%, use 13.44× and
 5.6× respectively. Full-budget exhaustion at constant burn is
 `window_hours / burn_rate`; remaining budget changes that horizon.
 
-### 7.3 Fast Burn PromQL
+### 7.3 PromQL
+
+Fast burn. The other tiers are the same expression with their windows and multiplier:
 
 ```promql
 (
-  (1 - sum(rate(http_requests_total{status=~"2..|3.."}[1h]))
-         / sum(rate(http_requests_total[1h])))
+  sum(rate(http_server_request_duration_seconds_count{http_response_status_code!~"2..|3.."}[1h]))
+    / sum(rate(http_server_request_duration_seconds_count[1h]))
   > (1 - 0.999) * 14.4
 )
 and
 (
-  (1 - sum(rate(http_requests_total{status=~"2..|3.."}[5m]))
-         / sum(rate(http_requests_total[5m])))
+  sum(rate(http_server_request_duration_seconds_count{http_response_status_code!~"2..|3.."}[5m]))
+    / sum(rate(http_server_request_duration_seconds_count[5m]))
   > (1 - 0.999) * 14.4
 )
 ```
 
-### 7.4 Slow Burn PromQL
-
-```promql
-(
-  (1 - sum(rate(http_requests_total{status=~"2..|3.."}[6h]))
-         / sum(rate(http_requests_total[6h])))
-  > (1 - 0.999) * 6
-)
-and
-(
-  (1 - sum(rate(http_requests_total{status=~"2..|3.."}[30m]))
-         / sum(rate(http_requests_total[30m])))
-  > (1 - 0.999) * 6
-)
-```
+Put the failures in the numerator. `1 - good / total` is empty, and the alert silent, when no request succeeds at
+all, for example after a release that fails every one.
 
 The short window gates the long window: long window detects sustained burns; short window
 suppresses false positives from transient spikes.
@@ -189,30 +195,8 @@ the same threshold enforces budget-aware deployment freeze.
 | File | Integration |
 |------|------------|
 | `release.md` | Flagger/Argo use SLI metric for canary promotion; SLO failure = rollback |
-| `observability-as-code.md` | OpenSLO YAML in Git; Sloth/Pyrra generate PrometheusRule CRDs in CI |
+| `../observability-as-code.md` | OpenSLO YAML in Git; Sloth/Pyrra generate PrometheusRule CRDs in CI |
 | `../meta-observability.md §Section F` | Pipeline has its own burn-rate alerts for computation lag |
-
----
-
-## 10. Matrix Coverage (slo row)
-
-| Layer | Signal | Status | Detail |
-|-------|--------|--------|--------|
-| L7-application | metrics | PASS | SLI calculation from HTTP/gRPC counters and histograms |
-| L7-application | logs | PARTIAL | Burn-rate source when metrics unavailable; higher latency |
-| L7-application | traces | PARTIAL | Critical path traces complement metrics-based SLI |
-| mesh | metrics | PASS | Golden signals from Envoy; zero-code instrumentation |
-
----
-
-## 11. Anti-Patterns (candidates for `../anti-patterns.md §Section D`)
-
-| Anti-pattern | Problem | Fix |
-|-------------|---------|-----|
-| SLO without burn-rate alert | Alert fires after budget exhausted | Add multi-window PrometheusRule |
-| Burn-rate without multi-window | False alarms (short) or slow detection (long) | Gate long window with short window |
-| SLO without error budget policy | No action framework for budget consumption | Define policy table (§8) |
-| Customer SLA = SLO | No buffer; any breach triggers penalty | Set SLA target below SLO target |
 
 ---
 

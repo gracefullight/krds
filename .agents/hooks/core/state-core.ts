@@ -12,7 +12,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { validateEventPayload } from "./event-contract.ts";
+import {
+  HANDOFF_KINDS,
+  type HandoffScope,
+  isHandoffScope,
+  validateEventPayload,
+} from "./event-contract.ts";
 import {
   ensureProfile,
   ensureSessionStorage,
@@ -28,27 +33,20 @@ import {
 
 export * from "./session-storage.ts";
 
-export const RETRY_ROOT = ".agents/state/retry";
-
 export const INDEX_SCHEMA_VERSION = 1;
 
 export const SEMANTIC_EVENT_KINDS = new Set([
+  ...HANDOFF_KINDS,
   "workflow.phase",
   "gate.passed",
   "gate.failed",
-  "blocker.raised",
   "session.ended",
-  "decision.made",
   "decision.missing",
-  "skill.evolution.started",
-  "skill.rollout.recorded",
-  "skill.pattern.consolidated",
-  "skill.proposal.created",
-  "skill.proposal.gated",
-  "skill.evolution.completed",
 ]);
 
 export type EventKind =
+  | "work.checkpoint"
+  | "attempt.failed"
   | "boundary"
   | "session.created"
   | "workflow.phase"
@@ -57,12 +55,6 @@ export type EventKind =
   | "blocker.raised"
   | "decision.made"
   | "decision.missing"
-  | "skill.evolution.started"
-  | "skill.rollout.recorded"
-  | "skill.pattern.consolidated"
-  | "skill.proposal.created"
-  | "skill.proposal.gated"
-  | "skill.evolution.completed"
   | "skill.routed"
   | "session.ended";
 
@@ -75,6 +67,8 @@ export interface LastSessionMarker {
 export interface StateIndex {
   schemaVersion: 1;
   lastSession?: LastSessionMarker;
+  /** Bounded per-chat history of successfully rendered work cards. */
+  handoffCards?: Record<string, { generation: number; rendered: string[] }>;
   active: Record<string, string>;
 }
 
@@ -88,6 +82,7 @@ export interface OmaEvent {
   vendorSid?: string;
   parentEventId?: string;
   causalityKey?: string;
+  handoff?: HandoffScope;
   payload?: Record<string, unknown>;
 }
 
@@ -114,18 +109,26 @@ export function metaPath(projectDir: string, sid: string): string {
   return join(sessionDir(projectDir, sid), "meta.json");
 }
 
-export function retryObservePath(projectDir: string): string {
-  return join(join(projectDir, RETRY_ROOT), "observe.jsonl");
-}
-
 export function defaultIndex(): StateIndex {
   return { schemaVersion: INDEX_SCHEMA_VERSION, active: {} };
 }
 
+/** The newest id of this process; events are read in the order of their ids. */
+let lastEventId = "";
+
 export function createEventId(now = Date.now()): string {
   const time = now.toString(36).padStart(10, "0");
-  const random = Math.random().toString(36).slice(2, 10).padEnd(8, "0");
-  return `${time}${random}`;
+  let random = Math.random().toString(36).slice(2, 10).padEnd(8, "0");
+  // Two events of one millisecond must not swap: the second one counts up.
+  if (lastEventId.startsWith(time) && random <= lastEventId.slice(10)) {
+    random = (Number.parseInt(lastEventId.slice(10), 36) + 1)
+      .toString(36)
+      .padStart(8, "0")
+      .slice(-8);
+  }
+  const id = `${time}${random}`;
+  if (id > lastEventId) lastEventId = id;
+  return id;
 }
 
 export function ensureParent(path: string): void {
@@ -213,6 +216,11 @@ export function readIndex(projectDir: string): StateIndex {
       schemaVersion: INDEX_SCHEMA_VERSION,
       active: parsed.active ?? {},
       lastSession: parsed.lastSession,
+      ...(parsed.handoffCards &&
+      typeof parsed.handoffCards === "object" &&
+      !Array.isArray(parsed.handoffCards)
+        ? { handoffCards: parsed.handoffCards }
+        : {}),
     };
   } catch {
     quarantineCorruptIndex(path);
@@ -309,9 +317,10 @@ export function emitEvent(
   projectDir: string,
   sid: string,
   event: Omit<Partial<OmaEvent>, "sid"> & { kind: string },
+  beforeAppend?: (event: OmaEvent) => void,
 ): OmaEvent {
   const enriched = withSessionWriteLock(projectDir, sid, () =>
-    appendEvent(projectDir, sid, event),
+    appendEvent(projectDir, sid, event, beforeAppend),
   );
   // Migration acquires index before session. Release the session lock before
   // updating the index so a concurrent migration can finish its path switch.
@@ -329,7 +338,10 @@ function appendEvent(
   projectDir: string,
   sid: string,
   event: Omit<Partial<OmaEvent>, "sid"> & { kind: string },
+  beforeAppend?: (event: OmaEvent) => void,
 ): OmaEvent {
+  if (event.handoff !== undefined && !isHandoffScope(event.handoff))
+    throw new Error("Invalid handoff scope");
   const payloadIssues = validateEventPayload(event.kind, event.payload);
   if (payloadIssues.length) {
     throw new Error(
@@ -346,8 +358,36 @@ function appendEvent(
     vendorSid: event.vendorSid,
     parentEventId: event.parentEventId,
     causalityKey: event.causalityKey,
+    handoff: event.handoff,
     payload: event.payload,
   };
+  if (
+    event.handoff &&
+    event.causalityKey &&
+    (event.kind === "work.checkpoint" || event.kind === "attempt.failed")
+  ) {
+    const scope = event.handoff;
+    const events = readEvents(projectDir, sid);
+    if (
+      events.some(
+        (candidate) =>
+          candidate.sid === sid && candidate.kind === "session.ended",
+      )
+    )
+      throw new Error("Cannot checkpoint an ended session");
+    const prior = events.findLast(
+      (candidate) =>
+        candidate.sid === sid &&
+        candidate.kind === event.kind &&
+        candidate.handoff?.repo === scope.repo &&
+        candidate.handoff.profile === scope.profile &&
+        candidate.handoff.work === scope.work &&
+        candidate.handoff.branch === scope.branch &&
+        candidate.handoff.writer === scope.writer,
+    );
+    if (prior?.causalityKey === event.causalityKey) return prior;
+  }
+  beforeAppend?.(enriched);
   const path = eventsPath(projectDir, sid);
   try {
     ensureSessionStorage(projectDir, sid);

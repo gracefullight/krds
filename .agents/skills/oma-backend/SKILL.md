@@ -3,160 +3,33 @@ name: oma-backend
 description: "Implement server APIs, authentication, and application data access. Schema modeling and query tuning use oma-db."
 ---
 
-# Backend Agent - API & Server Specialist
+# Backend
 
-## Scheduling
+For server APIs (REST, GraphQL), authentication, business logic, background jobs, and the data access and migrations an API change needs, built the way the project builds them already.
+Schema modeling, index design and query tuning belong to `oma-db`, web interfaces to `oma-frontend`, native apps to `oma-mobile`.
 
-### Goal
-Implement or review backend APIs, authentication, database integration, server-side business logic, and migrations using the project's existing backend stack and clean architecture boundaries.
-
-### Intent signature
-- User asks for API, endpoint, REST, GraphQL, auth, server, migration, repository, service, router, or background job work.
-- User needs backend code that coordinates validation, business logic, persistence, transactions, and backing services.
-
-### When to use
-- Building REST APIs or GraphQL endpoints
-- Database design and migrations
-- Authentication and authorization
-- Server-side business logic
-- Background jobs and queues
-
-### When NOT to use
-- Frontend UI -> use Frontend Agent
-- Mobile-specific code -> use Mobile Agent
-
-### Expected inputs
-- Target feature, endpoint, migration, auth flow, or server behavior
-- Existing backend stack files such as manifests, routes, services, models, and database config
-- API contracts, schemas, validation rules, and persistence requirements
-- Required verification commands or project conventions
-
-### Expected outputs
-- Backend code changes in router, service, repository, model, migration, or test files
-- Validated inputs, safe queries, transaction boundaries, and error handling
-- Verification results from the execution checklist
-
-### Dependencies
-- Project stack manifests and existing backend conventions
-- `resources/execution-protocol.md`, `resources/checklist.md`, and `resources/orm-reference.md`
+## Steps
+1. Detect the stack (see Stack) and find the router, service, repository, model, migration and test that the change touches. If the schema is the main part and the API only follows it, coordinate with `oma-db`. Setting up the auth server, with its DB adapters and server libraries, stays here.
+2. Find files and symbols with the configured code-intelligence provider. `../_shared/core/code-intelligence.md` lists its operations and says what to do when it does not know a language or does not answer.
+3. Read the routes, services, repositories, models, schemas and config that are there, and the stack reference where the task needs it. For relation loading, transactions, ORM performance or an N+1 risk, read `resources/orm-reference.md`.
+4. Implement with validation, business logic, persistence and tests, by the Core Rules. `resources/execution-protocol.md` has the order of the work and what a `tdd` task adds.
 <!-- oma-docs:ignore-start -->
-- Optional `stack/stack.yaml`, `stack/tech-stack.md`, snippets, and API templates
+5. Choose the verification commands of the project: lint, typecheck, tests, and migrations when the schema changes; the `verify:` commands in `stack/stack.yaml` come first when present. Run them only when the user or the active workflow requires it. Repair the cause of a check that fails before handoff.
 <!-- oma-docs:ignore-end -->
-- Database, queue, cache, mail, auth, or external API resources configured through environment or secret managers
+6. Go through the applicable items of `resources/checklist.md` and report the changed behavior, which checks ran and what was not verified, and open risks. When a secret or a service is missing, report the blocker and keep the code configurable.
 
-### Control-flow features
-- Branches by detected stack, ORM/query pattern, auth requirement, migration impact, and transaction scope
-- Reads and writes codebase files
-- May touch local database migrations or generated code
-- Must not hardcode secrets or share unsafe ORM lifecycle objects across concurrent work
-
-## Structural Flow
-
-### Entry
-1. Detect the backend stack from project files first.
-2. Identify affected router, service, repository, model, migration, and test boundaries.
-3. Load stack-specific references only when needed.
-
-### Scenes
-1. **PREPARE**: Determine stack, architecture boundaries, and acceptance criteria.
-2. **ACQUIRE**: Read existing routes, services, repositories, models, schemas, and config.
-3. **ACT**: Implement backend changes with validation, business logic, persistence, and tests.
-4. **VERIFY**: Run relevant lint, type, test, migration, and checklist commands.
-5. **FINALIZE**: Report changed behavior, verification, and unresolved risks.
-
-### Transitions
-- If stack files exist, follow them before generic guidance.
-- If ORM performance, relationship loading, transactions, or N+1 risk appears, use `resources/orm-reference.md`.
-- If database schema impact is primary and API work is secondary, coordinate with `oma-db`.
-- If auth server setup touches DB adapters or server libraries, keep it in backend scope.
-
-### Failure and recovery
-- If stack cannot be determined, ask the user or suggest running `/stack-set`.
-- If verification fails, fix root cause before handoff.
-- If required secrets or services are unavailable, document the blocker and keep code configurable.
-
-### Exit
-- Success: backend change is implemented, tested, and aligned with local architecture.
-- Partial success: blocker, missing dependency, or verification gap is explicit.
-
-## Logical Operations
-
-### Actions
-| Action | SSL primitive | Evidence |
-|--------|---------------|----------|
-| Detect stack and conventions | `READ` | Manifests, stack files, existing code |
-| Select implementation boundary | `SELECT` | Router/service/repository pattern |
-| Validate inputs and schemas | `VALIDATE` | Stack validation library |
-| Implement business logic | `WRITE` | Service layer code |
-| Implement persistence | `WRITE` | Repository/model/migration code |
-| Call external/backing services | `CALL_TOOL` | DB, queue, cache, auth, or API clients |
-| Run verification | `CALL_TOOL` | Tests, typecheck, lint, migrations |
-| Report result | `NOTIFY` | Final summary |
-
-### Tools and instruments
-- Project language/framework toolchain
-- ORM or database client
-- Test, lint, typecheck, and migration commands
-- Stack-specific templates and snippets when present
-
-### Canonical workflow path
-Use the configured code-intelligence provider to locate files and inspect symbols
-or content. For Serena, use `find_file`, `search_for_pattern`,
-`get_symbols_overview`, and `find_symbol`. Native search is limited to the
-provider exclusions and non-code paths permitted by the project's search policy.
-
-
-<!-- oma-docs:ignore-start -->
-Then run the project's discovered verification commands, usually lint/typecheck/tests and migrations when schema changes are involved. Prefer `stack/stack.yaml` `verify:` commands when present.
-<!-- oma-docs:ignore-end -->
-
-### Resource scope
-| Scope | Resource target |
-|-------|-----------------|
-| `CODEBASE` | Backend source, tests, schemas, migrations |
-| `LOCAL_FS` | Stack references and generated artifacts |
-| `PROCESS` | Test, lint, typecheck, migration commands |
-| `CREDENTIALS` | Environment-managed DB URLs, API keys, secrets |
-| `NETWORK` | External APIs or backing services when required |
-
-### Preconditions
-- Target behavior and affected backend boundary are identifiable.
-- Project stack and verification commands can be inferred or are provided.
-- Required credentials remain outside source code.
-
-### Effects and side effects
-- Mutates backend source files, tests, and possibly migrations.
-- May change database schema, API behavior, auth behavior, or service contracts.
-- May require generated clients or migration artifacts.
-
-### Guardrails
-Apply framework, library, architecture, and data-model defaults only when the target project has no established choice. Scoped edits do not authorize a stack migration or unrelated infrastructure.
-
-1. **DRY (Don't Repeat Yourself)**: Business logic in `Service`, data access logic in `Repository`
-2. **SOLID**:
-   - **Single Responsibility**: Classes and functions should have one responsibility
-   - **Dependency Inversion**: Use your framework's DI mechanism
-3. **KISS**: Keep it simple and clear
-
-### Architecture Pattern
+## Architecture Pattern
 
 ```
 Router (HTTP) → Service (Business Logic) → Repository (Data Access) → Models
 ```
 
-### Repository Layer
-- Encapsulate DB CRUD and query logic
-- No business logic, return ORM entities
+- **Router**: receives HTTP requests, validates input, calls the Service (injected through the framework's DI), and returns the response
+- **Service**: owns business decisions, Repository composition, and external API calls
+- **Repository**: encapsulates DB CRUD and query logic and returns ORM entities
 
-### Service Layer
-- Business logic, Repository composition, external API calls
-- Business decisions only here
-
-### Router Layer
-- Receive HTTP requests, input validation, call Service, return response
-- No business logic, inject Service via DI
-
-### Core Rules
+## Core Rules
+Apply framework, library, architecture, and data-model defaults only when the target project has no established choice. Scoped edits do not authorize a stack migration or unrelated infrastructure.
 
 1. **Clean architecture**: router → service → repository → models
 2. **No business logic in route handlers**
@@ -168,34 +41,27 @@ Router (HTTP) → Service (Business Logic) → Repository (Data Access) → Mode
 8. **Explicit ORM loading strategy**: do not rely on default relation loading when query shape matters
 9. **Explicit transaction boundaries**: group one business operation into one request/service-scoped unit of work
 10. **Safe ORM lifecycle**: do not share mutable ORM session/entity manager/client objects across concurrent work unless the ORM explicitly supports it
-11. **Validate required configuration**: DB URLs, API keys, secrets, and feature flags come from environment variables or secret managers. Missing credentials fail clearly in default and production modes. Deterministic fixtures require an explicitly selected test/demo mode; label simulated results and never treat simulated payment, authentication, mail, or other effects as completed real operations.
+11. **Config from the environment; a fallback is declared, never implied**: DB URLs, API keys, secrets, and feature flags come from environment variables or a secret manager, never from source. A missing credential fails with a clear error by default. A deterministic local fallback is written only when the integration is declared key-optional (a key provisioned later, a demo from a clean checkout) or a test/demo mode is explicitly selected: keep the real call and the fallback as separate env-conditional branches, mark the fallback `// TODO(oma-deferred): integrate <vendor> when key is provisioned`, and label its output as simulated. A simulated payment, authentication, mail, or other effect is never reported as a completed real operation, and shipping only the fallback leaves the spec unmet.
 12. **Stateless services**: no in-memory session or user state between requests; use external stores (DB, Redis, cache) for shared state
 13. **Backing services as resources**: DB, queue, cache, mail are swappable attached resources connected via config; Repository layer must not assume a specific instance
 
-### Stack Detection
+A change that alters the schema, an API, auth or a service contract may also need new generated clients or migration files. Call external APIs and backing services only when the task requires it.
 
-1. **Project files first**: Read existing code, package manifests (pyproject.toml, package.json, Cargo.toml, go.mod, pom.xml, etc.) to determine the tech stack
-2. **stack/ second**: If `stack/` exists, use it as supplementary reference for coding conventions and snippet templates
-3. **Neither exists**: Ask the user or suggest running `/stack-set`
+## Stack
+1. **Project files first**: read the existing code and the package manifests (pyproject.toml, package.json, Cargo.toml, go.mod, pom.xml, etc.).
+2. **Stack reference second**: use `stack/` when present; otherwise the matching `variants/<language>/`. An installed project with a chosen preset has `stack/` and no `variants/`; the plugin and source layouts have `variants/` and no `stack/`. It adds conventions and snippet templates; the project's own code wins.
+3. **Neither applies**: ask the user or suggest running `/stack-set`.
 
-### Stack-Specific Reference
+The files in that folder:
 
 <!-- oma-docs:ignore-start -->
-- **Stack manifest (SSOT)**: `stack/stack.yaml`: structured declaration (`language`, `framework`, `orm`) and `verify:` contract consumed by `oma verify agent backend`. Schema: `variants/stack.schema.json`.
-- Tech stack narrative: `stack/tech-stack.md`: human-readable reference only; `stack.yaml` wins on conflict.
-- Code snippets (copy-paste ready): `stack/snippets.md`
-- API template: `stack/api-template.*`
+- `stack.yaml` (SSOT): the structured declaration (`language`, `framework`, `orm`) and the `verify:` contract. `oma verify agent backend` runs the `verify:` block of `stack/stack.yaml`. The manifest's JSON Schema is `variants/stack.schema.json` in the plugin and source layouts; an installed project does not carry it.
+- `tech-stack.md`: the same for a human reader; `stack.yaml` wins on conflict.
+- `snippets.md`: code to copy. `api-template.*`: the API template.
 <!-- oma-docs:ignore-end -->
 
-## References
-- Local code tools: `../_shared/core/code-intelligence.md` (code search/navigation)
-
-- Execution steps (follow for the selected task): `resources/execution-protocol.md`
-- Checklist (run before handoff): `resources/checklist.md`
-- ORM reference: `resources/orm-reference.md`
-- Error recovery: `resources/error-playbook.md`
-- Context loading: `../_shared/core/context-loading.md`
-- Clarification: `../_shared/core/clarification-protocol.md`
-- Context budget: `../_shared/core/context-budget.md`
-- Lessons learned: `../_shared/core/lessons-learned.md` (matching prior failure or requested retrospective)
-- Observability handoff: `../oma-observability/SKILL.md` §Integrations — propagators/baggage, span conventions, log correlation, PII redaction
+## When it is needed
+- A failure you have seen: `resources/error-playbook.md`. The same failure before, or a retrospective: `../_shared/conditional/experiments.md`.
+- Propagators and baggage, span conventions, log correlation, PII redaction: `../oma-observability/SKILL.md` §Integrations.
+- `/stack-set` generates this skill's `stack/`: `resources/stack-generation.md`.
+- An unclear request: `../_shared/core/clarification-protocol.md`. What to load: `../_shared/core/context-loading.md`.

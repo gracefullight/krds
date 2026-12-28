@@ -5,35 +5,15 @@
 // in sync.
 //
 // This file is the SSOT for canonical handler contracts (HookInput,
-// HandlerResult, HandlerCtx, HookHandler). It is self-contained — no imports
-// from `cli/` — so that both `cli/` and the `.agents/hooks/core/` standalone
-// scripts can import from here without creating a circular dependency.
+// HandlerResult, HandlerCtx). It is self-contained — no imports
+// from `cli/` — so that both `cli/` and the `.agents/hooks/core/` handlers
+// can import from here without creating a circular dependency.
 // `cli/commands/hook/types.ts` re-exports these symbols plus the dispatch
 // envelope types (HookRequest, HookResponse).
 
 import type { VENDORS } from "./constants.ts";
 
 export type Vendor = (typeof VENDORS)[number];
-
-/**
- * Raw stdin shape delivered by the vendor hook registration.
- * Handlers receive this as `Record<string, unknown>` from stdin; this
- * interface documents the common fields. Not to be confused with the
- * canonical normalized `HookInput` below.
- */
-export interface RawHookInput {
-  prompt?: string;
-  sessionId?: string;
-  session_id?: string;
-  hook_event_name?: string;
-  cwd?: string;
-  workspace_roots?: string[];
-  // Stop/AfterAgent response text fields (used for re-trigger suppression).
-  prompt_response?: string;
-  stop_hook_active?: boolean;
-  // Claude/Qwen: Stop fields
-  stopReason?: string;
-}
 
 /**
  * Optional goal contract for a persistent workflow (design-prime-agent-adoption
@@ -61,18 +41,31 @@ export interface ModeGoal {
      */
     gate?: string;
   };
+  /** The run ends without being complete. The next stop ends the workflow. */
+  end?: {
+    status: "partial" | "failed";
+    /** What ended it, for the session record. */
+    reason: string;
+  };
 }
 
 export interface ModeState {
   workflow: string;
   sessionId: string;
   activatedAt: string;
+  /** Last user message or Stop of the session; unset until the first one. */
+  lastActiveAt?: string;
+  /** Stops blocked since the last user message. */
   reinforcementCount: number;
+  /** The last user message asked the agent to wait. */
+  paused?: boolean;
   /**
    * L1 session id (`oma-…`) recorded at activation so the Stop hook can emit
    * gate.passed / gate.failed events onto the same events.jsonl trail.
    */
   omaSid?: string;
+  /** The Stop hook has asked for the decisions that the run had not recorded. */
+  decisionsAsked?: boolean;
   goal?: ModeGoal;
 }
 
@@ -94,7 +87,7 @@ export type HookInput =
       cwd: string;
       /**
        * SessionStart trigger source (claude: startup|resume|clear|compact).
-       * `compact` lets session-once handlers (serena-primer, state-boundary)
+       * `compact` lets session-once handlers (code-intelligence-primer, state-boundary)
        * force re-injection: compaction keeps the session id, so their normal
        * dedup would otherwise skip exactly the turn that lost the context.
        */
@@ -105,6 +98,8 @@ export type HookInput =
       toolName: string;
       toolInput: Record<string, unknown>;
       cwd: string;
+      /** Role of the agent that calls the tool, on a host that names it. */
+      agentType?: string;
     }
   | {
       kind: "post_tool";
@@ -123,6 +118,11 @@ export type HookInput =
        * deactivate via the central `oma hook run` path, matching the standalone path.
        */
       responseText?: string;
+      /**
+       * Whether a subagent, a background command or a wake-up that the session
+       * set itself will wake it. Undefined on a host that does not say.
+       */
+      backgroundWork?: boolean;
     };
 
 /**
@@ -134,8 +134,19 @@ export type HookInput =
  *   block    ↔  block                (pi: block decision on tool_call / stop)
  */
 export type HandlerResult =
-  | { type: "context"; additionalContext: string }
-  | { type: "mutate"; updatedInput: Record<string, unknown> }
+  | {
+      type: "context";
+      additionalContext: string;
+      /** pre_tool: only for the model. Other context is shown to the person too. */
+      quiet?: boolean;
+    }
+  | {
+      type: "mutate";
+      updatedInput: Record<string, unknown>;
+      /** pre_tool: informational context from other handlers in the chain. */
+      additionalContext?: string;
+      quiet?: boolean;
+    }
   | { type: "block"; reason: string };
 
 /**
@@ -147,20 +158,21 @@ export type HookConfig = Record<string, unknown>;
 
 /** Context passed to every handler alongside the normalized HookInput. */
 export interface HandlerCtx {
+  /** Output dialect / handler identity. */
   vendor: Vendor;
+  /**
+   * Host to record in state and telemetry when it differs from the dialect
+   * `vendor`: Copilot and the opencode family (opencode, Kilo) run handlers
+   * in the Claude dialect. Absent when host and dialect are the same.
+   */
+  host?: string;
   /** Resolved OMA project root (config and state live under its `.agents/`). */
   cwd: string;
   sid?: string;
   /**
    * Project config loaded once by `oma hook run` from `<cwd>/.agents/`. Absent
-   * in standalone runs, when the project has no config, or when loading
-   * failed; handlers then fall back to their own YAML readers.
+   * when the project has no config or loading failed; handlers then use their
+   * built-in defaults.
    */
   config?: HookConfig;
-}
-
-/** Interface every centralized handler must implement. */
-export interface HookHandler {
-  id: string;
-  run(input: HookInput, ctx: HandlerCtx): Promise<HandlerResult | null>;
 }

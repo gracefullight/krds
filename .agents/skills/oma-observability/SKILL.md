@@ -3,224 +3,99 @@ name: oma-observability
 description: "Design or troubleshoot telemetry, SLOs, and incident diagnostics. Route to the relevant signal, system boundary, or vendor guide."
 ---
 
-# Observability Agent - Intent-based Router
+# Observability
 
-## Scheduling
+For design, tuning, review and incident work on telemetry: metrics, logs, traces, profiles, cost, audit and privacy, across services, clouds and tenants. The skill finds the one guide for the question.
 
-### Goal
-Route, design, tune, and review observability work across MELT+P signals, layers, boundaries, vendor categories, transport choices, meta-observability, and incident forensics.
+## Steps
+1. Follow `resources/execution-protocol.md`: name the question and the system boundary it is about, and open the one guide that the table in References names for it. Nothing else is loaded in advance. Record the guide, and any vendor category chosen for a setup, with subject `observability.route-selection` per `../_shared/runtime/route-selection.md`. When a vendor's own skill fully covers the setup, use that one instead of repeating its docs.
+2. Read the evidence that is there: OTel and vendor configs, dashboards, alert rules, deployment topology, telemetry samples, incident signals. State which evidence is missing; without telemetry samples, give the steps to instrument and collect before you analyze.
+3. Work out the setup, migration, tuning, alert, trace, or forensics guidance. Write observability-as-code, config, or docs only when requested. Before you choose the replacement in a migration, verify its upstream support and compatibility.
+4. Verify CNCF or vendor status at `https://landscape.cncf.io` when the answer depends on it.
+5. Check pipeline health, clock skew, cardinality, retention, privacy, and audit concerns (Guardrails 1 and 4). Before you deliver a change, go through the items of `resources/checklist.md` that apply, starting with §1 Setup validation, and report checks that were not run.
+6. Report the recommendation, evidence, risks, and handoffs in the order of `resources/execution-protocol.md` Step 4.
 
-### Intent signature
-- User asks for observability, telemetry, OTel, metrics, logs, traces, profiles, SLOs, RUM, APM, incident forensics, trace propagation, transport tuning, or observability-as-code.
-- User needs vendor/category routing or observability architecture instead of a single vendor's already-covered setup.
+Call: `/oma-observability --investigate "5xx spike in checkout"`. Another skill passes the intent, the system boundary, and the evidence, and gets back guidance, checks, and any vendor handoff.
 
-### When to use
-- Setting up an observability pipeline (OTel SDK + Collector + vendor backend)
-- Designing traceability across service and domain boundaries (W3C propagators, baggage, multi-tenant, multi-cloud)
-- Tuning transport layer (UDP/MTU, OTLP gRPC vs HTTP, Collector DaemonSet vs sidecar topology)
-- Running incident forensics (6-dimension localization: code / service / layer / host / region / infra)
-- Selecting a vendor category (OSS full-stack vs commercial SaaS vs high-cardinality specialist vs profiling specialist)
-- Implementing observability-as-code (Grafana Jsonnet dashboards, PrometheusRule CRD, OpenSLO YAML, SLO burn-rate alerts)
-- Meta-observability (pipeline self-health, clock skew detection, cardinality guardrails, retention matrix)
-- Covering the MELT+P signal set: metrics, logs, traces, profiles (OTEP 0239), cost (OpenCost), audit (SOC2/ISO), privacy (GDPR/PIPA)
-- Evaluating log-pipeline migrations against current upstream support and project requirements
+## Guardrails
+1. Before declaring a setup complete, verify pipeline health, clock synchronization, cardinality limits, and retention against the project's requirements. Record checks that could not run.
+2. Verify current upstream support, attribute stability, and migration guidance when they affect the recommendation. Use official project documentation and CNCF status; stored versions are assumptions, not proof of current status.
+3. Use W3C Trace Context by default, with cloud translations from `resources/boundaries/cross-application.md` where required.
+4. Apply PII redaction and sampling-aware baggage controls at collection. Check retention, erasure, and audit requirements for the target system.
+5. Deliver working configuration or explicitly labeled proposals. Scaffolds and unverified checks cannot count as completed setup.
+6. Use existing OMA skill names for cross-skill handoffs; do not present future skills as available.
 
-### When NOT to use
-- LLM ops (prompt versioning, evals, gen_ai span deep dive); use Langfuse, Arize Phoenix, LangSmith, or Braintrust directly
-- Data pipeline lineage: use OpenLineage + Marquez, dbt test, or Airflow lineage backends
-- IoT / hardware / datacenter physical-layer telemetry (IPMI, BMC, SNMP); use vendor DCIM tooling (Nlyte, Sunbird, Device42)
-- Chaos engineering orchestration: use Chaos Mesh, Litmus, Gremlin, or ChaosToolkit (this skill consumes their telemetry; it does not orchestrate chaos)
-- GPU / TPU infrastructure observability: use NVIDIA DCGM Exporter + Prometheus
-- Software supply chain (SBOM, attestation): use sigstore (cosign / rekor), in-toto framework, SLSA level attestations
-- Incident response workflow (on-call rotation, paging, escalation); use PagerDuty, OpsGenie, or Grafana OnCall
-- Full TLS packet inspection: use packet-analysis or vendor TLS inspection tooling
-- Single-vendor setup already fully covered by that vendor's own published skill; invoke the vendor skill directly
+## Hand over
+Out of scope here:
+- Prompt versions, evaluations, and quality scores of LLM apps: Langfuse, Arize Phoenix, LangSmith, or Braintrust. Speed, tokens, and errors of the model calls belong here.
+- Data pipeline lineage: OpenLineage + Marquez, dbt test, or Airflow lineage backends.
+- IoT, hardware, or datacenter physical-layer telemetry (IPMI, BMC, SNMP): vendor DCIM tooling (Nlyte, Sunbird, Device42).
+- Orchestrating chaos experiments: Chaos Mesh, Litmus, Gremlin, or ChaosToolkit. This skill only reads their telemetry.
+- GPU and TPU infrastructure: NVIDIA DCGM Exporter + Prometheus.
+- Software supply chain (SBOM, attestation): sigstore (cosign / rekor), the in-toto framework, SLSA level attestations.
+- On-call rotation, paging, escalation: PagerDuty, Jira Service Management, or Grafana Cloud IRM.
+- Full TLS packet inspection: packet-analysis or vendor TLS inspection tooling.
+- Security scanning, skill or MCP audits, penetration tests: `oma-security`. This skill keeps security telemetry: audit trails, WAF signals, PII redaction.
 
-### Expected inputs
-- Observability intent, target system, architecture boundary, signals, vendor context, and incident symptoms if any
-- Existing OTel/collector/vendor configs, dashboards, SLOs, trace/log/metric examples, or deployment topology
-
-### Expected outputs
-- Routed observability guidance, setup/migration/tuning plan, incident-forensics path, alerting/SLO guidance, or observability-as-code recommendations
-- Transport, meta-observability, privacy, audit, and retention checks
-- Vendor delegation target when appropriate
-
-### Dependencies
-Load resources conditionally: start with the execution protocol and one intent guide. Read only relevant matrix rows, then add a boundary, signal, or transport section when evidence requires it. The reference list is an index, not a preload list.
-
-- OTel/W3C/CNCF references and resources under `resources/`
-- Vendor categories, matrix, standards, incident forensics, meta-observability, transport, layers, boundaries, and signal guides
-
-### Control-flow features
-- Branches by intent, vendor category, layer/boundary/signal matrix, transport topology, privacy/audit risk, and incident localization dimension
-- May read/write observability config and docs; generally delegates vendor-specific implementation
-- Requires live status verification for load-bearing CNCF/vendor currency
-
-## Structural Flow
-
-### Entry
-1. Classify the intent: setup, migrate, investigate, alert, trace, tune, or route.
-2. Identify layers, boundaries, signals, and vendor category.
-3. Load only the relevant resource guide(s).
-
-### Scenes
-1. **PREPARE**: Classify intent and matrix coverage.
-2. **ACQUIRE**: Read configs, topology, telemetry examples, or incident signals.
-3. **REASON**: Route vendor/category, tune transport, assess meta-observability, or localize incident.
-4. **ACT**: Produce setup/migration/tuning/alert/trace/forensics guidance or config changes.
-5. **VERIFY**: Check pipeline health, clock skew, cardinality, retention, privacy, and audit concerns.
-6. **FINALIZE**: Report route, evidence, risks, and handoff references.
-
-### Transitions
-- If a vendor-owned skill fully covers setup, delegate instead of duplicating docs.
-- If migration is requested, verify upstream support and compatibility before choosing a replacement.
-- If incident investigation is requested, use 6-dimensional localization.
-- If transport tuning appears, load transport-specific resources.
-
-### Failure and recovery
-- If live CNCF/vendor status is load-bearing, verify current status.
-- If telemetry samples are missing, provide instrumentation/collection steps before analysis.
-- If scope belongs to out-of-scope domains, route to external authoritative tools.
-
-### Exit
-- Success: observability path is routed, evidence-backed, and checks are explicit.
-- Partial success: missing telemetry, stale vendor status, or external-domain handoff is explicit.
-
-## Logical Operations
-
-### Actions
-| Action | SSL primitive | Evidence |
-|--------|---------------|----------|
-| Classify observability intent | `SELECT` | Intent rules |
-| Read telemetry/config evidence | `READ` | OTel/vendor configs, dashboards, samples |
-| Route vendor/category | `SELECT` | Vendor categories |
-| Infer coverage gaps | `INFER` | Matrix and signal/boundary mapping |
-| Validate meta-observability | `VALIDATE` | Clock, cardinality, retention, health |
-| Write guidance/config | `WRITE` | OaC/config/docs when requested |
-| Notify result | `NOTIFY` | Routed recommendation |
-
-### Tools and instruments
-- OTel/CNCF/W3C standards references
-- Vendor categories, matrix, incident forensics, meta-observability, transport and signal guides
-- Optional CLI/config tooling from the target stack
-
-### Canonical workflow path
-```text
-1. Classify intent: setup, migrate, investigate, alert, trace, tune, or route.
-2. Select layer/boundary/signal coverage from `resources/matrix.md`.
-3. Load the specific vendor, transport, incident, or signal guide before producing guidance.
-```
-
-When CNCF/vendor status is load-bearing, verify live state at `https://landscape.cncf.io`.
-
-### Resource scope
-| Scope | Resource target |
-|-------|-----------------|
-| `CODEBASE` | Observability config, dashboards, alert rules, instrumentation |
-| `LOCAL_FS` | Resource guides and generated docs |
-| `NETWORK` | Vendor/CNCF status and telemetry backends when checked |
-| `USER_DATA` | Incident symptoms, logs, metrics, traces, profiles |
-
-### Preconditions
-- Observability intent and system boundary are identifiable.
-- Relevant telemetry/config evidence is available or missing evidence is stated.
-
-### Effects and side effects
-- May recommend or modify observability config, dashboards, alerts, and instrumentation docs.
-- May route to vendor-owned skills or external tools.
-
-### Guardrails
-1. Classify intent and use `resources/vendor-categories.md` only when category selection or vendor delegation is needed.
-2. Load the transport guide matching the observed problem: UDP/MTU, OTLP protocol, Collector topology, or sampling.
-3. Before declaring a setup complete, verify pipeline health, clock synchronization, cardinality limits, and retention against the project's requirements. Record checks that could not run.
-4. Verify current upstream support, attribute stability, and migration guidance when they affect the recommendation. Use official project documentation and CNCF status; stored versions are assumptions, not proof of current status.
-5. Use W3C Trace Context by default, with cloud translations from `resources/boundaries/cross-application.md` where required.
-6. Apply PII redaction and sampling-aware baggage controls at collection. Check retention, erasure, and audit requirements for the target system.
-7. Deliver working configuration or explicitly labeled proposals. Scaffolds and unverified checks cannot count as completed setup.
-8. Use existing OMA skill names for cross-skill handoffs; do not present future skills as available.
-
-The coverage matrix has four layers (L3, L4, mesh, L7), four boundaries (multi-tenant, cross-application, SLO, release), and seven signals (metrics, logs, traces, profiles, cost, audit, privacy). Read matching rows in `resources/matrix.md`; N/A cells do not require implementation.
-
-### Routes (Intent)
-
-| Intent | Primary target | Fallback |
-|--------|---------------|----------|
-| `setup` | `resources/vendor-categories.md` → vendor-owned skill | Generic OTel semconv in `resources/standards.md` |
-| `migrate` | Current upstream migration docs + `resources/vendor-categories.md` log-pipeline section | OTel Collector bridge config |
-| `investigate` | `resources/incident-forensics.md` (MRA + 6-dim localization) | `resources/signals/traces.md` + `resources/signals/logs.md` |
-| `alert` | `resources/boundaries/slo.md` (burn-rate alert rules) | `resources/observability-as-code.md` |
-| `trace` | `resources/boundaries/cross-application.md` (propagator matrix) | `resources/layers/mesh.md` (zero-code auto-instrumentation) |
-| `tune` | `resources/transport/` (4 files: UDP/MTU, OTLP, topology, sampling) | `resources/meta-observability.md` (cardinality guardrails) |
-| `route` | `resources/boundaries/multi-tenant.md` + `resources/transport/collector-topology.md` | `resources/boundaries/cross-application.md` (data residency) |
-
-Record the selected intent route, and any vendor category chosen for `setup`, with subject `observability.route-selection` per `../_shared/runtime/route-selection.md`.
-
-### Invocation and loading
-For example: `/oma-observability --investigate "5xx spike in checkout"`.
-Other skills pass the intent, system boundary, and evidence; the result returns guidance, checks, and any vendor handoff.
-
-Read `resources/execution-protocol.md` first. Use the selected route above, then only relevant checklist sections before delivery. Load `resources/examples.md` for an unfamiliar output shape and `resources/anti-patterns.md` only for the affected category. Do not load all transport, layer, boundary, and signal guides together.
-
-### Integrations with OMA Ecosystem
+## Integrations
 
 | Skill | Integration point |
 |-------|------------------|
-| `oma-debug` | On failure: pull traces + logs by `request_id` → trigger `resources/incident-forensics.md` 6-dim localization playbook |
-| `oma-qa` | Canary post-deploy loop via chrome-devtools MCP: console errors + Core Web Vitals trend; INP/LCP/CLS from `resources/layers/L7-application/web-rum.md` |
-| `oma-tf-infra` | Terraform modules for OTel Collector, Grafana, and Loki stack provisioning |
+| `oma-debug` | Production-failure evidence comes here: pull traces and logs by `trace_id` (resolve it from `request_id` when that is all the reporter has) and run `resources/incident-forensics.md` 6-dimension localization (code, service, layer, host, region, infra). Reproduction, the fix, and the regression test stay in `oma-debug` |
+| `oma-qa` | Supplies review inputs, not the review: Core Web Vitals targets (INP/LCP/CLS) from `resources/layers/L7-application/web-rum.md` and backend latency evidence from `resources/signals/traces.md`. `oma-qa` owns the performance review and verdict |
+| `oma-tf-infra` | Writes and reviews the Terraform that provisions Collectors, backends, and IAM. This skill supplies the requirements: topology (`resources/transport/collector-topology.md`), transport choice, retention (`resources/meta-observability.md` Section D), and release metadata. Neither skill ships ready-made observability modules |
+| `oma-security` | Source, skill, and MCP scanning and scoped penetration tests. This skill hands over security findings surfaced by telemetry and keeps only the telemetry side: `resources/signals/audit.md`, `resources/layers/L7-application/waf.md`, `resources/signals/privacy.md` |
+| `oma-search` | Vendor and upstream documentation lookup (`/oma-search --docs "<vendor> <topic>"`) when no vendor-owned skill is installed, and live CNCF or vendor status checks |
 | `oma-scm` | Deployment SHA → `service.version` OTel attribute + release marker events; see `resources/boundaries/release.md` |
-| `oma-backend` | Propagator and baggage rules; DB N+1 + Kafka patterns in `resources/signals/traces.md`. Back-reference: `oma-backend/SKILL.md` §References "Observability handoff" |
-| `oma-frontend` | `resources/layers/L7-application/web-rum.md` INP/LCP/CLS checklist. Back-reference: `oma-frontend/SKILL.md` §References "Observability handoff" |
-| `oma-mobile` | `resources/layers/L7-application/mobile-rum.md` offline-queuing pattern. Back-reference: `oma-mobile/SKILL.md` §References "Observability handoff" |
-| `oma-db` | `resources/signals/traces.md` DB patterns (N+1, connection pool). Back-reference: `oma-db/SKILL.md` §References "Observability handoff" |
-
-### Versioning & Deprecation
-
-- **Spec version pinning**: `otel_spec` / `otel_semconv` keys in each file's frontmatter document the assumed version. If content depends on a specific attribute stability tier, the tier is stated inline.
-- **Update triggers** (not scheduled):
-  - OTel semconv promotion (Development → RC → Stable) affecting attributes cited in this skill → update `resources/standards.md` and the affected file, bump minor version.
-  - Attribute deprecation → replace across all citing files; migration note in `resources/standards.md`.
-  - CNCF status change for a vendor/project named in `vendor-categories.md` (Graduated / Archived / acquired) → update the vendor table.
-- **Authoritative live state**: `https://landscape.cncf.io` for CNCF project status. This skill does not promise to track it on any schedule; verify at use time if the information is load-bearing.
-- Use `git log path/to/file` to inspect file changes; verify upstream status separately when it affects the task.
-
-Run `resources/checklist.md §1 Setup validation` before merging observability changes.
+| `oma-backend` | Propagator and baggage rules (`resources/boundaries/cross-application.md`); DB N+1 and messaging span patterns in `resources/signals/traces.md` §2–§3 |
+| `oma-frontend` | `resources/layers/L7-application/web-rum.md` INP/LCP/CLS checklist |
+| `oma-mobile` | `resources/layers/L7-application/mobile-rum.md` offline-queuing pattern |
+| `oma-db` | `resources/signals/traces.md` §2 DB patterns (N+1, connection pool) |
 
 ## References
-- Execution steps: `resources/execution-protocol.md`
-- Intent classification: `resources/intent-rules.md`
-- Coverage matrix: `resources/matrix.md`
-- Standards (OTel spec, W3C, ISO): `resources/standards.md`
-- Vendor categories: `resources/vendor-categories.md`
-- Incident forensics: `resources/incident-forensics.md`
-- Meta-observability: `resources/meta-observability.md`
-- Observability-as-code: `resources/observability-as-code.md`
-- Anti-patterns catalog (72 entries): `resources/anti-patterns.md`
-- Checklist: `resources/checklist.md`
-- Examples: `resources/examples.md`
-- Transport:
-  - `resources/transport/udp-statsd-mtu.md`
-  - `resources/transport/otlp-grpc-vs-http.md`
-  - `resources/transport/collector-topology.md`
-  - `resources/transport/sampling-recipes.md`
-- Layers:
-  - `resources/layers/L3-network.md`
-  - `resources/layers/L4-transport.md`
-  - `resources/layers/mesh.md`
-  - `resources/layers/L7-application/web-rum.md`
-  - `resources/layers/L7-application/mobile-rum.md`
-  - `resources/layers/L7-application/crash-analytics.md`
-  - `resources/layers/L7-application/waf.md`
-- Boundaries:
-  - `resources/boundaries/multi-tenant.md`
-  - `resources/boundaries/cross-application.md`
-  - `resources/boundaries/slo.md`
-  - `resources/boundaries/release.md`
-- Signals:
-  - `resources/signals/metrics.md`
-  - `resources/signals/logs.md`
-  - `resources/signals/traces.md`
-  - `resources/signals/profiles.md`
-  - `resources/signals/cost.md`
-  - `resources/signals/audit.md`
-  - `resources/signals/privacy.md`
+
+This table is the only place that says which guide to open. A flag limits the choice to the rows that name it. Paths are relative to the skill root.
+
+| Question about | Open |
+|----------------|------|
+| Every request: flags, required context, shape of the answer | `resources/execution-protocol.md` |
+| An incident or a symptom now: error rate, latency, "since the deploy"; missing forensic attributes (`--investigate`) | `resources/incident-forensics.md` |
+| First setup of a service or cluster; choice of a tool, a vendor, or a vendor-owned skill; the price model of a vendor (`--setup`) | `resources/vendor-categories.md` |
+| Moving off another tool, for example Fluentd or an APM (`--migrate`) | `resources/vendor-categories.md` section (h), and the current migration guide of that tool; a legacy APM can keep sending during the move when the OTel Collector has a receiver for its protocol |
+| Alert, SLI, SLO, error budget, burn rate (`--alert`) | `resources/boundaries/slo.md` |
+| Trace that breaks between services, clouds, or vendors; propagators, baggage, `request_id`; outage of a third party (`--trace`, `--multi-cloud`) | `resources/boundaries/cross-application.md` |
+| Istio, Linkerd, or Envoy; instrumentation without code; trace that breaks at a proxy | `resources/layers/mesh.md` |
+| Data that does not arrive, Collector health, clock skew, retention; number of series, label explosion, a metrics bill that jumped (`--tune`) | `resources/meta-observability.md` |
+| Volume of traces, head or tail sampling (`--tune`) | `resources/transport/sampling-recipes.md` |
+| StatsD or UDP drops, MTU, fragmentation (`--tune`) | `resources/transport/udp-statsd-mtu.md` |
+| OTLP over gRPC or HTTP, proxy or firewall, compression, batches and queues (`--tune`) | `resources/transport/otlp-grpc-vs-http.md` |
+| Where Collectors run: agent, sidecar, gateway, fan-out (`--tune`, `--route`) | `resources/transport/collector-topology.md` |
+| Tenants or regions kept apart: isolation, routing and sampling per tenant, data residency (`--route`, `--multi-tenant`) | `resources/boundaries/multi-tenant.md` |
+| Release markers, canary analysis, feature flags, GitOps drift | `resources/boundaries/release.md` |
+| Dashboards, alert rules, SLOs, or Collector config in git; tests of rules in CI | `resources/observability-as-code.md` |
+| Metric names, histogram buckets, exemplars, labels | `resources/signals/metrics.md` |
+| Log agent or pipeline, structured logs, trace ID in logs | `resources/signals/logs.md` |
+| Span design; database (N+1, connection pool) and messaging patterns | `resources/signals/traces.md` |
+| Continuous profiling, flame graphs, heap or CPU compared between releases | `resources/signals/profiles.md` |
+| Cost per tenant, namespace, or workload; OpenCost, FinOps unit cost | `resources/signals/cost.md` |
+| Audit trail, compliance evidence, retention schedule, tamper evidence | `resources/signals/audit.md` |
+| Personal data: redaction, pseudonyms, transfer across borders, access to the backend | `resources/signals/privacy.md` |
+| Calls to a language model: slow, failing, tokens used; prompts in telemetry | `resources/signals/llm.md` |
+| Browser: RUM, Core Web Vitals, source maps, session replay | `resources/layers/L7-application/web-rum.md` |
+| Mobile app: RUM, offline queue, app start, ANR | `resources/layers/L7-application/mobile-rum.md` |
+| Crashes: crash-free rate, symbolication, grouping, relation to a release | `resources/layers/L7-application/crash-analytics.md` |
+| WAF: 403 at the edge while the backend looks fine, false positives, ruleset rollout, fail-open or fail-closed | `resources/layers/L7-application/waf.md` |
+| VPC flow logs, PMTUD black holes, IP reachability | `resources/layers/L3-network.md` |
+| TCP retransmits or RTT, load-balancer idle timeouts, QUIC, eBPF | `resources/layers/L4-transport.md` |
+| Attribute names and their stability, W3C Trace Context and Baggage rules, OSI scope, clocks | `resources/standards.md` |
+| Check of a design against known failures | `resources/anti-patterns.md` (affected category only) |
+| Checks before delivery | `resources/checklist.md` (applicable sections only) |
+| Shape of the result for a first setup or a log migration | `resources/examples.md` |
+
+## Versioning & Deprecation
+
+Nothing here is updated on a schedule, and `https://landscape.cncf.io` is the live state of CNCF projects: verify at use time when the answer depends on it. `resources/standards.md` holds the single statement on spec and semconv currency, without version pins per file. Where content depends on an attribute's stability tier, the tier stands inline; confirm it in the semconv registry when it matters. Who maintains this skill changes it when:
+- an OTel semconv promotion (Development → RC → Stable) affects attributes cited here: `resources/standards.md` and the affected file;
+- an attribute is deprecated: its name in all citing files;
+- the CNCF status of a vendor or project in `resources/vendor-categories.md` changes (Graduated, Archived, acquired): the vendor table;
+- a topic is new: a row in References, and its words in `.agents/hooks/core/triggers.json`.

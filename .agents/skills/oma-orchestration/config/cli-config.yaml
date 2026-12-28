@@ -11,13 +11,15 @@ vendors:
     output_format: "json"
     auto_approve_flag: "--dangerously-skip-permissions"
     model_flag: "--model"
-    default_model: "sonnet"
+    # No default_model: without a preset or `agents:` override, Claude Code
+    # starts on the user's own default model.
     # JSON output parsing
     response_jq: ".result"
     isolation_method: "flags"
 
   # Codex runs in its workspace-write sandbox. oma also enables network and
-  # grants the project root, the OMA state home (~/.oma), and existing
+  # grants the project root, its .agents/results and .agents/state (Codex keeps
+  # the rest of .agents read-only), the OMA state home (~/.oma), and existing
   # package-manager caches. This file is replaced by `oma update`; choose
   # another mode durably with OMA_CODEX_SANDBOX=read-only|workspace-write|
   # danger-full-access (danger-full-access = no sandbox, no approvals).
@@ -32,6 +34,14 @@ vendors:
     response_jq: ".response"
     isolation_method: "directory"
 
+  qoder:
+    command: qodercli
+    prompt_flag: "-p"
+    output_format_flag: "--output-format"
+    output_format: "json"
+    model_flag: "--model"
+    isolation_method: "directory"
+
   qwen:
     command: qwen
     prompt_flag: "-p"
@@ -43,12 +53,12 @@ vendors:
     response_jq: ".output"
     isolation_method: "directory"
 
-  # Antigravity (agy) headless print mode: `agy -p "<prompt>"`.
-  # Models: run `agy models`. `--model` accepts ONLY those display names —
-  # a slug like `gemini-4-argon` makes agy exit with `Error: invalid --model`
-  # before running the prompt. The parenthesised tier is agy's effort dial.
-  # agy 1.0 had no --model / --add-dir / --print-timeout; oma probes
-  # `agy --help` once and drops whichever flags the installed binary lacks.
+  # Antigravity (agy) runs over its Agent Client Protocol server (`agy acp`).
+  # Flags use agy's own vocabulary; oma's ACP driver passes process flags
+  # (--add-dir, --dangerously-skip-permissions, …) to `agy acp` and applies
+  # --model / --mode / --effort to the session. Models: run `agy models`;
+  # `--model` takes a display name ("Gemini 4 Argon (High)") or an ACP model
+  # id ("gemini-4-argon-high"). The parenthesised tier is agy's effort dial.
   antigravity:
     command: agy
     prompt_flag: "-p"
@@ -58,6 +68,7 @@ vendors:
     isolation_method: "directory"
 
   # Cursor Agent headless CLI: `cursor agent -p …` (--print). Prompt is positional.
+  # OMA starts `cursor-agent -p …` when `cursor` is not on PATH.
   # Models: run `cursor agent models` (legacy fallback: `cursor agent --list-models`).
   # `auto` lets Cursor route to an available model (quota-friendly); pin to a specific
   # id (e.g. composer-2.5, composer-2.5-fast) for reproducibility.
